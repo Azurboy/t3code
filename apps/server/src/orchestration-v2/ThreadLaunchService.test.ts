@@ -354,6 +354,31 @@ it.live(
     ),
 );
 
+it.live("rejects a Bot Home launch in an ordinary project before creating a thread", () =>
+  withGitRepo("launch-bot-home-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const input = launchInput({ command: "command:home:launch", message: "Hello" });
+      const error = yield* launches
+        .launch({
+          ...input,
+          initialMessage: {
+            ...input.initialMessage!,
+            context: { version: 1, records: [], botId: "review", botRevision: 1, botChat: "home" },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ThreadLaunch.ThreadLaunchError);
+      if (error._tag === "ThreadLaunchError") {
+        assert.equal(error.operation, "resolve-project");
+        assert.match(String(error.cause), /Home in Scratch/);
+      }
+      assert.isEmpty(fixture.setupCalls);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });

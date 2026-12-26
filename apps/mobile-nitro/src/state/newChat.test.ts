@@ -104,6 +104,8 @@ vi.mock("./threads.ts", () => ({
 
 import * as drafts from "./composerDrafts.ts";
 import {
+  beginNewBotChat,
+  botHomeDraftAtom,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
   newChatSent,
@@ -190,6 +192,67 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("starts a Bot chat on its host without reusing the current checkout or draft", () => {
+  const previous = appAtomRegistry.get(newChatDraftAtom)!;
+  const previousKey = `${previous.environmentId}:${previous.threadId}`;
+  drafts.setComposerDraftText(previousKey, "Keep this PR draft");
+  const bot = { botId: "reviewer", botRevision: 3, botChat: "home" } as const;
+  const ref = { environmentId: EnvironmentId.make("other"), projectId: ProjectId.make("scratch") };
+  beginNewBotChat(ref, bot);
+  const next = appAtomRegistry.get(newChatDraftAtom)!;
+  expect(next).toMatchObject({ ...ref, workspaceMode: null });
+  expect(next.pullRequestReference).toBeUndefined();
+  const key = `${next.environmentId}:${next.threadId}`;
+  expect(drafts.readComposerDraft(key)).toMatchObject({ text: "", botSelection: bot });
+  expect(drafts.readComposerDraft(previousKey)).toEqual({
+    text: "Keep this PR draft",
+    records: [],
+  });
+  const home = botHomeDraftAtom({ environmentId: ref.environmentId, botId: bot.botId });
+  expect(appAtomRegistry.get(home)).toEqual(next);
+  drafts.setComposerDraftText(key, "Keep my work");
+  appAtomRegistry.set(newChatDraftAtom, previous);
+  expect(appAtomRegistry.get(home)).toEqual(next);
+  expect(
+    appAtomRegistry.get(
+      botHomeDraftAtom({ environmentId: EnvironmentId.make("env"), botId: bot.botId }),
+    ),
+  ).toBeNull();
+  expect(
+    appAtomRegistry.get(botHomeDraftAtom({ environmentId: ref.environmentId, botId: "writer" })),
+  ).toBeNull();
+  expect(drafts.readComposerDraft(key).text).toBe("Keep my work");
+  resetNewChat(next);
+  expect(appAtomRegistry.get(home)).toBeNull();
+  drafts.clearComposerDraft(key);
+  drafts.clearComposerDraft(previousKey);
+});
+
+it("skips a stale Home draft already handed off to the outbox or a thread", () => {
+  const environmentId = EnvironmentId.make("env");
+  const home = botHomeDraftAtom({ environmentId, botId: "reviewer" });
+  const bot = { botId: "reviewer", botRevision: 2, botChat: "home" } as const;
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  appAtomRegistry.set(queued, { text: "Queued" });
+  for (const id of ["queued", "sent"]) {
+    const key = `env:${id}`;
+    drafts.setNewChatTarget(
+      {
+        ...draft,
+        environmentId,
+        threadId: ThreadId.make(id),
+        projectId: ProjectId.make("scratch"),
+      },
+      { attachments: [] },
+    );
+    drafts.setComposerBot(key, bot);
+    expect(appAtomRegistry.get(home)).toBeNull();
+    drafts.forgetNewChatTarget(key);
+    drafts.clearComposerDraft(key);
+  }
+  appAtomRegistry.set(queued, null);
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

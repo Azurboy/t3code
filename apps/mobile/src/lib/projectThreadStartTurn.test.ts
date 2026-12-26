@@ -25,7 +25,7 @@ describe("project thread title", () => {
       projectId: ProjectId.make("project"),
       projectCwd: "/workspace",
       threadId: "image-thread",
-      botSelection: { botId: "reviewer", botRevision: 3 },
+      botSelection: { botId: "reviewer", botRevision: 3, botChat: "chat" },
       commandId: "image-command",
       messageId: "image-message",
       createdAt: "2026-09-04T00:00:00Z",

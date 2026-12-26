@@ -14,9 +14,22 @@ export const BOT_LIMITS = {
 
 export const BotId = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,80}$/));
 export const BotRevision = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 }));
-export const BotSelection = Schema.Struct({
+export const BotChatKind = Schema.Literals(["home", "chat"]);
+export type BotChatKind = typeof BotChatKind.Type;
+
+export const ThreadBot = Schema.Struct({
+  id: BotId,
+  kind: Schema.Literals(["home", "chat", "task"]),
+});
+export type ThreadBot = typeof ThreadBot.Type;
+
+export const BotProfileRevision = Schema.Struct({
   botId: BotId,
   botRevision: BotRevision,
+});
+export const BotSelection = Schema.Struct({
+  ...BotProfileRevision.fields,
+  botChat: Schema.optionalKey(BotChatKind),
 });
 export type BotSelection = typeof BotSelection.Type;
 

@@ -12,6 +12,7 @@ import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
+  type BotChatDraft,
   type DraftId,
   type DraftThreadEnvMode,
   type DraftThreadState,
@@ -119,6 +120,8 @@ export function createNewThreadHandler(router: AnyRouter) {
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
        */
       group?: ThreadGroup;
+      /** A distinct new chat or the bot's one persistent home on this host. */
+      botChat?: BotChatDraft;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -278,7 +281,12 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
     const group = options?.group;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const botChat = options?.botChat;
+    const storedDraftThread = getDraftSessionByLogicalProjectKey(
+      logicalProjectKey,
+      group?.id,
+      botChat,
+    );
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -291,6 +299,17 @@ export function createNewThreadHandler(router: AnyRouter) {
         : null;
     if (storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
+    }
+    // A second visit to Home resumes its unsent draft, including any user text and workspace.
+    if (botChat?.kind === "home" && reusableStoredDraftThread) {
+      const { draftId, threadId } = reusableStoredDraftThread;
+      return router
+        .navigate({
+          to: "/draft/$draftId",
+          params: { draftId },
+          replace: options?.replace ?? false,
+        })
+        .then(() => ({ draftId, threadId }));
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
@@ -386,6 +405,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
+      !botChat &&
+      !latestActiveDraftThread.botChat &&
       latestActiveDraftThread.promotedTo == null &&
       !hasContent(currentRouteTarget.draftId)
     ) {
@@ -430,6 +451,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
+        ...(botChat ? { botChat, environmentSelection: "manual" } : {}),
       });
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);

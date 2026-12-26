@@ -889,6 +889,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
+  const startsBotChat = useComposerDraftStore(
+    (store) =>
+      typeof composerDraftTarget === "string" &&
+      store.getDraftSession(composerDraftTarget)?.botChat !== undefined,
+  );
   const composerDraftTargetKeyRef = useRef("");
   const committedComposerDraftTargetRef = useRef(composerDraftTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
@@ -1615,6 +1620,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     botProfiles:
+      !startsBotChat &&
       canOperateThread &&
       !isEditingQueuedMessage &&
       questionAttachmentTarget === null &&

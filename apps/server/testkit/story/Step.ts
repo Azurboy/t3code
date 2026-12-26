@@ -1,4 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -70,6 +71,7 @@ export type Step =
       readonly threadId: ThreadId;
       readonly expected: boolean;
     }
+  | { readonly _tag: "UpdateSettings"; readonly patch: ServerSettingsPatch }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "FailWrites"; readonly failing: boolean }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
@@ -171,6 +173,11 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
   _tag: "BrowserFocus",
   threadId,
   expected,
+});
+
+export const updateSettings = (patch: ServerSettingsPatch): Step => ({
+  _tag: "UpdateSettings",
+  patch,
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });

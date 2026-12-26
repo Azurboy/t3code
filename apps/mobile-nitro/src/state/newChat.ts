@@ -46,6 +46,8 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
+  setComposerBot,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -141,6 +143,27 @@ export const newChatReadyAtom = Atom.family((key: string) =>
   Atom.make(
     (get) => get(unsentNewChatsReadyAtom) || !get(composerDraftsAtom)[key]?.newChatFromCache,
   ),
+);
+
+/** A cached draft is safe to reopen once the outbox and saved thread state agree it is unsent. */
+export const botHomeDraftAtom = Atom.family(
+  ({ environmentId, botId }: { readonly environmentId: EnvironmentId; readonly botId: string }) =>
+    Atom.make((get) => {
+      for (const [key, { botSelection, newChat }] of Object.entries(
+        get(composerDraftsAtom),
+      ).reverse()) {
+        if (
+          botSelection?.botChat !== "home" ||
+          botSelection.botId !== botId ||
+          newChat?.environmentId !== environmentId ||
+          key !== `${environmentId}:${newChat.threadId}` ||
+          get(creationStartedAtom(newChat))
+        )
+          continue;
+        return get(newChatReadyAtom(key)) ? newChat : "loading";
+      }
+      return null;
+    }),
 );
 
 /** `activeDraftKey` is the composer key of the draft open beside the list, which it leaves out. */
@@ -268,6 +291,17 @@ export function beginNewChatFromPullRequest(input: {
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
   return draft;
+}
+
+/** Each Bot chat gets a fresh draft on its own host, independent of the remembered project. */
+export function beginNewBotChat(
+  projectRef: ScopedProjectRef,
+  botSelection: Required<BotSelection>,
+): void {
+  const draft = { ...freshDraft(), ...projectRef };
+  if (botSelection.botChat === "home") setNewChatTarget(draft, { attachments: [] });
+  setComposerBot(`${draft.environmentId}:${draft.threadId}`, botSelection);
+  appAtomRegistry.set(newChatDraftAtom, draft);
 }
 
 /** Opens a draft on one of a group's projects, for a thread that joins the group. */

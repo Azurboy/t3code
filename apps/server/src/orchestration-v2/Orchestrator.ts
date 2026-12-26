@@ -2088,6 +2088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  const botHomeLocks = yield* KeyedLock.make<string>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -5040,6 +5041,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const ensureBotHomeAvailable = Effect.fn("Orchestrator.ensureBotHomeAvailable")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.create" | "thread.unarchive" }
+    >,
+    botId: string,
+  ) {
+    const existing = yield* projectionStore.findBotHome(botId).pipe(mapDispatchError(command));
+    if (existing !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This Bot already has a Home. Open the existing Home or archive it first.",
+      });
+    }
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5062,6 +5080,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const context = command.initialMessage?.context;
+    let bot: OrchestrationV2AppThread["bot"];
+    if (context?.botChat !== undefined) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const profile = settings.botProfiles?.find((candidate) => candidate.id === context.botId);
+      if (
+        command.createdBy !== "user" ||
+        command.importedNativeThread !== undefined ||
+        command.linkOrigin !== undefined ||
+        command.workflowRun !== undefined ||
+        command.initialMessage?.scheduledTaskId !== undefined ||
+        profile === undefined ||
+        profile.revision !== context.botRevision
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Start a new chat with an available Bot on this computer.",
+        });
+      }
+      if (context.botChat === "home") yield* ensureBotHomeAvailable(command, profile.id);
+      bot = { id: profile.id, kind: context.botChat };
+    }
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const group =
       command.group !== undefined &&
@@ -5105,6 +5146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { launchedFrom: command.launchedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(bot === undefined ? {} : { bot }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -5664,6 +5706,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
       });
+    }
+    if (
+      command.type === "thread.unarchive" &&
+      thread.bot?.kind === "home" &&
+      thread.archivedAt !== null
+    ) {
+      yield* ensureBotHomeAvailable(command, thread.bot.id);
     }
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
       return yield* new OrchestratorDispatchError({
@@ -8796,7 +8845,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
-    if (command.context?.botId !== undefined || command.context?.botRevision !== undefined) {
+    const chat = projection.thread.bot?.kind === "task" ? undefined : projection.thread.bot;
+    if (
+      command.context?.botId !== undefined ||
+      command.context?.botRevision !== undefined ||
+      command.context?.botChat !== undefined
+    ) {
       const { thread } = projection;
       const childStart =
         command.createdBy === "agent" &&
@@ -8807,6 +8861,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.context.botId === undefined ||
         command.context.botRevision === undefined ||
+        (command.context.botChat !== undefined &&
+          (chat?.id !== command.context.botId ||
+            chat.kind !== command.context.botChat ||
+            projection.runs.length > 0)) ||
         (command.createdBy !== "user" && !childStart) ||
         command.context.guest !== undefined ||
         command.linkedSender !== undefined ||
@@ -9376,7 +9434,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (freshContext ||
         command.outputSchema !== undefined ||
-        command.context?.botId !== undefined) &&
+        command.context?.botId !== undefined ||
+        (chat !== undefined && command.createdBy === "user" && !isSlashCommand(command))) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -11981,6 +12040,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             parentRun.rootNodeId !== command.parentNodeId ||
             botMessage?.createdBy !== "user" ||
             botMessage.context?.botId !== command.botId ||
+            botMessage.context.botChat !== undefined ||
             botMessage.context.botRevision !== command.botRevision
           ) {
             return yield* new OrchestratorDispatchError({
@@ -12036,6 +12096,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(command.botId === undefined
+          ? {}
+          : { bot: { id: command.botId, kind: "task" as const } }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -14685,7 +14748,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A message that starts a fresh session can't steer the current turn.",
       });
     }
-    if (queuedMessage.context?.botId !== undefined) {
+    if (
+      queuedMessage.context?.botId !== undefined ||
+      (projection.thread.bot !== undefined && projection.thread.bot.kind !== "task")
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -15159,8 +15225,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const recipient = queuedMessage.context;
     if (
-      (command.context?.botId !== undefined || command.context?.botRevision !== undefined) &&
-      (command.context.botId !== recipient?.botId ||
+      (command.context?.botId !== undefined ||
+        command.context?.botRevision !== undefined ||
+        command.context?.botChat !== undefined) &&
+      (command.context.botChat !== recipient?.botChat ||
+        command.context.botId !== recipient?.botId ||
         command.context.botRevision !== recipient?.botRevision)
     ) {
       return yield* new OrchestratorDispatchError({
@@ -19678,7 +19747,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* refuseMovedThread(command, thread.handoff);
         if (
           command.guestMessageId !== undefined &&
-          (command.context?.botId !== undefined || command.context?.botRevision !== undefined)
+          (thread.bot?.kind === "home" ||
+            thread.bot?.kind === "chat" ||
+            command.context?.botId !== undefined ||
+            command.context?.botRevision !== undefined ||
+            command.context?.botChat !== undefined)
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -20579,6 +20652,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    if (
+      command.type === "thread.create" &&
+      command.initialMessage?.context?.botChat === "home" &&
+      command.initialMessage.context.botId !== undefined
+    ) {
+      // Distinct thread IDs can compete for the same Home across clients.
+      return yield* botHomeLocks.withLock(command.initialMessage.context.botId, dispatch);
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -20610,6 +20691,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.unarchive"
     ) {
       const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
+      if (command.type === "thread.unarchive") {
+        const bot = (yield* findThread(command.threadId))?.bot;
+        if (bot?.kind === "home") return yield* botHomeLocks.withLock(bot.id, cascade);
+      }
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;

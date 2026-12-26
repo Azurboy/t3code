@@ -650,6 +650,18 @@ export function useComposerSend(input: ComposerSendInput) {
       !activePendingUserInput &&
       (sendCtx?.shownPendingApprovalIds.length ?? 0) === 0;
     const bot = canAddressBot ? readSelectedBot(composerDraftTarget) : undefined;
+    const botChat = isLocalDraftThread ? draftThread?.botChat : undefined;
+    if (botChat && (bot || startsSideChat)) {
+      toastManager.add({
+        type: "warning",
+        title: m(
+          msg(
+            "Send the first message to this bot before starting a side chat or asking another bot.",
+          ),
+        ),
+      });
+      return;
+    }
     if (bot && startsSideChat) {
       toastManager.add({
         type: "warning",
@@ -861,6 +873,13 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
+    if (botChat && multipleModelSelections !== null) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Choose one model to start a bot chat.")),
+      });
+      return;
+    }
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
@@ -1093,6 +1112,19 @@ export function useComposerSend(input: ComposerSendInput) {
       )
     ) {
       toastManager.add({ type: "warning", title: m(BOT_NOT_AVAILABLE) });
+      return;
+    }
+    // A restored draft must never silently send as an ordinary thread or on another host.
+    const botHost = botChat ? readEnvironmentPresentation(environmentId)?.serverConfig : null;
+    const profile =
+      botChat && botHost?.botChats === true && botChat.environmentId === environmentId
+        ? botHost.settings.botProfiles?.find((candidate) => candidate.id === botChat.id)
+        : undefined;
+    if (botChat && (!profile || (botChat.kind === "home" && !activeProjectIsScratch))) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("This bot is unavailable on this machine.")),
+      });
       return;
     }
     const threadIdForSend = activeThread.id;
@@ -1778,6 +1810,9 @@ export function useComposerSend(input: ComposerSendInput) {
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(bot ? { botId: bot.botId, botRevision: bot.botRevision } : {}),
+          ...(botChat && profile
+            ? { botId: profile.id, botRevision: profile.revision, botChat: botChat.kind }
+            : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,

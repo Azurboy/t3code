@@ -1,3 +1,4 @@
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotSelection } from "@t3tools/contracts/bots";
 import { openComposerBotsSheet } from "./ComposerBotsSheet.tsx";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -162,7 +163,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -897,8 +902,21 @@ export const Composer = memo(function Composer(props: {
   const botSelection = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.botSelection);
   const botProfiles =
     queuedEdit === null && !props.run?.approvals.length ? picks.config?.settings.botProfiles : null;
+  const binding = useAtomValue(
+    environmentThreadShells.threadShellAtom(props.threadRef),
+    (thread) => thread?.bot,
+  );
+  const threadBot =
+    picks.config?.botChats === true && binding?.kind !== "task" ? binding : undefined;
+  const activeBot =
+    threadBot && picks.config?.settings.botProfiles?.find((bot) => bot.id === threadBot.id);
   const selectedBot =
     botSelection &&
+    (!botSelection.botChat ||
+      (props.run === undefined &&
+        picks.config?.botChats === true &&
+        (botSelection.botChat !== "home" ||
+          (project && isScratchProject(project, picks.config.scratchWorkspaceRoot))))) &&
     botProfiles?.find(
       (bot) => bot.id === botSelection.botId && bot.revision === botSelection.botRevision,
     );
@@ -1822,6 +1840,7 @@ export const Composer = memo(function Composer(props: {
                 draftKey,
                 projectId: project?.id,
                 selectedId: botSelection?.botId,
+                homeId: activeBot?.id,
               }),
           }
         : {})}
@@ -1977,11 +1996,26 @@ export const Composer = memo(function Composer(props: {
           icon="person.crop.circle"
           text={
             selectedBot
-              ? `${selectedBot.avatar} ${selectedBot.name}`
+              ? botSelection.botChat === "home"
+                ? m(msg`Home chat · ${{ name: selectedBot.name }}`)
+                : botSelection.botChat === "chat"
+                  ? m(msg`Bot chat · ${{ name: selectedBot.name }}`)
+                  : `${selectedBot.avatar} ${selectedBot.name}`
               : m(msg("Bot changed or unavailable. Select it again or remove it."))
           }
           {...(selectedBot ? {} : { tone: "danger" as const })}
           onDismiss={() => setComposerBot(draftKey, undefined)}
+        />
+      ) : threadBot && botProfiles ? (
+        <ComposerNotice
+          icon="person.crop.circle"
+          text={
+            activeBot
+              ? threadBot.kind === "home"
+                ? m(msg`Home chat · ${{ name: activeBot.name }}`)
+                : m(msg`Bot chat · ${{ name: activeBot.name }}`)
+              : m(msg("Bot unavailable"))
+          }
         />
       ) : null}
       {props.run?.userInput ? (

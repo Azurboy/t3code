@@ -1,3 +1,4 @@
+import { BotHome } from "./BotHome.tsx";
 import {
   botDraft,
   botMemoryPrefix,
@@ -9,7 +10,7 @@ import {
   type BotDraft,
 } from "@t3tools/client-runtime/bots";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { runAtomCommand, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T3UIKit } from "app-t3uikit";
@@ -33,7 +34,8 @@ interface SheetTarget {
   readonly session: number;
   readonly environmentId: EnvironmentId;
   readonly draftKey: string;
-  readonly projectId: string | undefined;
+  readonly projectId: ProjectId | undefined;
+  readonly homeId: string | undefined;
   readonly selectedId: string | undefined;
 }
 const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
@@ -79,6 +81,12 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       serverEnvironment.configValueAtom(target.environmentId),
       (config) => config?.settings.botProfiles,
     ) ?? [];
+  const hasChats = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.botChats === true,
+  );
+  const [homeId, setHomeId] = useState<string | null>(target.homeId ?? null);
+  const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const writable = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(target.environmentId),
   );
@@ -173,7 +181,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
   };
   return (
     <ScrollPage
-      key={editor ? "edit" : "list"}
+      key={editor ? "edit" : (homeBot?.id ?? "list")}
       gap={16}
       paddingTop={16}
       paddingBottom={24}
@@ -249,6 +257,20 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             />
           ) : null}
         </>
+      ) : homeBot ? (
+        <BotHome
+          environmentId={target.environmentId}
+          projectId={target.projectId}
+          bot={homeBot}
+          onBack={() => setHomeId(null)}
+          {...(writable ? { onEdit: () => openEditor(botDraft(homeBot), homeBot) } : {})}
+          onNavigate={(navigate) => {
+            if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session) return;
+            appAtomRegistry.set(sheetTargetAtom, null);
+            native?.dismissSheet();
+            navigate();
+          }}
+        />
       ) : (
         <>
           <Text fontSize={14} color={theme.muted}>
@@ -267,7 +289,9 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
                       onPress={() => pick(bot)}
                     />
                   </View>
-                  {writable ? (
+                  {hasChats ? (
+                    <Button label={m(msg("Home"))} compact onPress={() => setHomeId(bot.id)} />
+                  ) : writable ? (
                     <Button
                       label={m(msg("Edit"))}
                       tone="text"

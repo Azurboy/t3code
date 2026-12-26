@@ -131,8 +131,9 @@ it("returns an edit left open at quit to its thread's composer only when that is
 
 it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
-  const botSelection = { botId: "reviewer", botRevision: 3 };
-  setComposerBot("env:backgrounded", botSelection);
+  const botSelection = { botId: "reviewer", botRevision: 3, botChat: "chat" } as const;
+  setComposerBot("env:backgrounded", { ...botSelection, botRevision: 2 });
+  setComposerBot("env:backgrounded", { botId: "reviewer", botRevision: 3 });
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
   expect(JSON.parse(writeCacheFile.mock.lastCall![1])).toMatchObject({

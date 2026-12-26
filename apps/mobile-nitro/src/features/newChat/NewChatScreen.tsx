@@ -198,8 +198,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
-  const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
-    Boolean(drafts[draftKey]?.text.trim()),
+  const hasDraft = useAtomValue(composerDraftsAtom, (drafts) =>
+    Boolean(drafts[draftKey]?.text.trim() || drafts[draftKey]?.botSelection),
   );
   const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
   const settings = useAtomValue(
@@ -208,7 +208,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const importsPending = useDraftImportsPending(draftKey);
-  const hasContent = hasText || attachments.length > 0 || importsPending;
+  const hasContent = hasDraft || attachments.length > 0 || importsPending;
   const draftReady = useAtomValue(newChatReadyAtom(draftKey));
   useEffect(() => {
     if (submitting || !draftReady) return;

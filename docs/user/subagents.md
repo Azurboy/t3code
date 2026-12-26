@@ -17,11 +17,24 @@ A Bot is a reusable role on one computer. Use **Bots → +** in the sidebar, or 
 
 - **Skills** names skills the Bot should use when relevant. This does not install skills, enable disabled tools or grant additional permissions.
 - **Memory** holds short notes, one per line. Plain lines apply across projects. Use the project rule button to start a line scoped to that project. The scope filters what goes into the Bot's prompt. People who can read this computer's settings can still see its profiles. Keep credentials and private data out of them.
-- In any project on that computer, type `@` and **pick** the Bot. Check the name above the composer. Remove it there to send a normal message. A name in pasted text alone does not dispatch anything.
 
-Send a self-contained task and attach the evidence you want reviewed. The next message runs in a separate T3 subagent using the selected model and workspace. The Bot starts without your conversation history. Its answer returns to the original thread. Open the child to continue its conversation, or pick the Bot again for a fresh task.
+### Choose a conversation
 
-If another turn is running, the request queues. Editing the queued text preserves the recipient. Cancel and resend to change it. If the selected profile changes or disappears before execution, select a current Bot before trying again.
+- **Home chat** opens the same conversation each time you select the Bot in the sidebar. On mobile, open **Bots**, choose the Bot and tap **Home chat**. Home normally uses a scratch workspace. Use a project chat for work that needs a particular repository.
+- **New chat** starts an independent conversation with that Bot in the current project. The Bot keeps its saved instructions and reads notes for this project. Each chat has its own conversation history.
+- **@** sends one task from an existing thread. Type `@`, pick a Bot and check the recipient above the composer. Remove it there to send a regular message. A name in pasted text alone does not dispatch anything.
+
+The first message creates a Home or project chat. Future turns in that chat use the current profile. You can ask another Bot for one task with `@` and then continue with the original Bot. Deleting a profile leaves the conversation readable. A server with only the original Bot feature supports single tasks until you update it.
+
+### Delegate one task
+
+Send a self-contained task and attach the evidence you want reviewed. A separate T3 subagent uses the selected model and workspace and starts without the parent conversation history. It can still access files and tools allowed in that workspace. Its answer returns to the original thread. Open the child to follow up in that conversation, or pick the Bot again for a fresh task.
+
+If another turn is running, the request queues. Editing the queued text preserves the recipient. Cancel and resend to change it. If the selected profile changes or disappears before a one-off request starts, select a current Bot before trying again.
+
+### Find work that needs attention
+
+Open **Items** to see the Bot’s chats and delegated tasks on this computer. Choose a row to open the original thread. **Needs you** includes approvals, questions and plans awaiting action. **Blocked** includes failed and interrupted runs. **In progress** shows work still running. A returned answer appears under **Recent** until the thread is settled. **Closed** includes settled and cancelled work. These groups reflect thread activity. Review the result yourself before accepting it. Archived threads are hidden. On reconnect, lightweight clients keep Home, up to 25 recent chats and 25 recent tasks per Bot, plus ongoing work. Older threads remain in the project history.
 
 ## Follow and manage subagents
 

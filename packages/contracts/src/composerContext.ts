@@ -1,4 +1,4 @@
-import { OptionalBotFields } from "./bots.ts";
+import { BotChatKind, OptionalBotFields } from "./bots.ts";
 import * as Schema from "effect/Schema";
 
 import { SnapShotSource } from "./chatAttachment.ts";
@@ -331,6 +331,7 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   ...OptionalBotFields,
+  botChat: Schema.optional(BotChatKind),
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
   records: Schema.Array(Schema.Unknown)

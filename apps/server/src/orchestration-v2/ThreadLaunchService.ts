@@ -1612,6 +1612,17 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
+      // A stale client must not turn the selected repository into a cross-project Home.
+      if (
+        request.initialMessage?.context?.botChat === "home" &&
+        (request.workspaceStrategy.type === "existing_worktree" ||
+          !(yield* managedFolders.isScratchProject(request.projectId)))
+      ) {
+        return yield* mapError(
+          request,
+          "resolve-project",
+        )("Open the Bot's Home in Scratch, or start a new chat in this project.");
+      }
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =

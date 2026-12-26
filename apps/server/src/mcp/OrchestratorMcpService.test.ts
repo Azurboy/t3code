@@ -3015,7 +3015,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepInclude(commands[0], {
           ...request,
           type: "delegated_task.request",
-          title: "@Reviewer",
+          title: "@Reviewer · Check the diff.",
         });
       }).pipe(
         Effect.provide(

@@ -20,6 +20,7 @@ import {
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotChatKind, BotId } from "@t3tools/contracts/bots";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PastedTextAttachmentSource,
@@ -487,6 +488,15 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+// Bind the draft to its original host. Bot IDs are only meaningful on that host.
+const BotChatDraft = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: BotId,
+  kind: BotChatKind,
+});
+export type BotChatDraft = typeof BotChatDraft.Type;
+const isBotChatDraft = Schema.is(BotChatDraft);
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
@@ -507,6 +517,7 @@ const PersistedDraftThreadState = Schema.Struct({
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
   group: Schema.optionalKey(ThreadGroup),
+  botChat: Schema.optionalKey(BotChatDraft),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -621,6 +632,7 @@ export interface DraftSessionState {
    * own draft for the project: it is never the one an ordinary New thread opens.
    */
   group?: ThreadGroup;
+  botChat?: BotChatDraft;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -669,10 +681,11 @@ interface ComposerDraftStoreState {
   >;
   stickyActiveProvider: ProviderInstanceId | null;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
-  /** The project's ordinary draft, or its draft for the group `groupId`. */
+  /** The project's ordinary draft, group draft, or host-specific bot draft. */
   getDraftSessionByLogicalProjectKey: (
     logicalProjectKey: string,
     groupId?: string,
+    botChat?: BotChatDraft,
   ) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
@@ -702,6 +715,7 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
+      botChat?: BotChatDraft;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -1668,11 +1682,17 @@ function logicalProjectDraftKey(logicalProjectKey: string): string {
 
 const GROUP_DRAFT_KEY_SEPARATOR = "\ngroup:";
 
-/**
- * The key a project's draft is mapped under. A group draft has its own key, so a logical project
- * keeps one ordinary draft and one draft for each group.
- */
-function draftMappingKey(logicalProjectKey: string, groupId: string | undefined): string {
+const BOT_DRAFT_KEY_SEPARATOR = "\nbot:";
+
+/** Opening a bot or group draft must never replace the project's ordinary draft. */
+function draftMappingKey(
+  logicalProjectKey: string,
+  groupId: string | undefined,
+  botChat?: BotChatDraft,
+): string {
+  if (botChat) {
+    return `${logicalProjectKey}${BOT_DRAFT_KEY_SEPARATOR}${botChat.environmentId}:${botChat.kind}:${botChat.id}`;
+  }
   return groupId === undefined
     ? logicalProjectKey
     : `${logicalProjectKey}${GROUP_DRAFT_KEY_SEPARATOR}${groupId}`;
@@ -1863,6 +1883,7 @@ function createDraftThreadState(
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
     group?: ThreadGroup | null;
+    botChat?: BotChatDraft;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1893,6 +1914,7 @@ function createDraftThreadState(
     projectChanged,
   );
   const group = options?.group === undefined ? existingThread?.group : options.group;
+  const botChat = options?.botChat ?? existingThread?.botChat;
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -1925,6 +1947,7 @@ function createDraftThreadState(
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
     ...(group ? { group } : {}),
+    ...(botChat ? { botChat } : {}),
     promotedTo: null,
   };
 }
@@ -1989,6 +2012,9 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     sameThreadGroup(left.group, right.group) &&
+    left.botChat?.id === right.botChat?.id &&
+    left.botChat?.kind === right.botChat?.kind &&
+    left.botChat?.environmentId === right.botChat?.environmentId &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2183,6 +2209,9 @@ function normalizePersistedDraftThreads(
               ),
             }
           : {}),
+        ...(isBotChatDraft(candidateDraftThread.botChat)
+          ? { botChat: candidateDraftThread.botChat }
+          : {}),
         ...(isThreadGroup(candidateDraftThread.group) ? { group: candidateDraftThread.group } : {}),
         promotedTo,
       };
@@ -2204,8 +2233,12 @@ function normalizePersistedDraftThreads(
       const parsedThreadRef = parseScopedThreadKey(threadKeyOrId);
       const threadKey = normalizeLegacyComposerStorageKey(threadKeyOrId);
       logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] = threadKey;
-      // A group draft's key is not its logical project key, so it repairs no draft.
-      if (logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR)) continue;
+      // These mapping keys are not logical project keys, so they repair no drafts.
+      if (
+        logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR) ||
+        logicalProjectKey.includes(BOT_DRAFT_KEY_SEPARATOR)
+      )
+        continue;
       const existingDraftThread = draftThreadsByThreadKey[threadKey];
       if (parsedThreadRef) {
         environmentIdByThreadId.set(parsedThreadRef.threadId, parsedThreadRef.environmentId);
@@ -3035,6 +3068,7 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.worktreeRepositories
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
+    ...(persistedDraftThread.botChat ? { botChat: persistedDraftThread.botChat } : {}),
     ...(persistedDraftThread.group ? { group: persistedDraftThread.group } : {}),
     promotedTo: persistedDraftThread.promotedTo
       ? scopeThreadRef(
@@ -3062,14 +3096,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
         getComposerDraft: (target) => getComposerDraftState(get(), target),
-        getDraftSessionByLogicalProjectKey: (logicalProjectKey, groupId) => {
+        getDraftSessionByLogicalProjectKey: (logicalProjectKey, groupId, botChat) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
           if (normalizedLogicalProjectKey.length === 0) {
             return null;
           }
           const draftId =
             get().logicalProjectDraftThreadKeyByLogicalProjectKey[
-              draftMappingKey(normalizedLogicalProjectKey, groupId)
+              draftMappingKey(normalizedLogicalProjectKey, groupId, botChat)
             ];
           if (!draftId) {
             return null;
@@ -3166,6 +3200,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
               nextDraftThread.group?.id,
+              nextDraftThread.botChat,
             );
             const previousThreadKeyForLogicalProject =
               state.logicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey];
@@ -3338,6 +3373,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...(existing.botChat ? { botChat: existing.botChat } : {}),
               ...(existing.group ? { group: existing.group } : {}),
               promotedTo: existing.promotedTo ?? null,
             };

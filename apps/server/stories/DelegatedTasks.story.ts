@@ -34,6 +34,174 @@ describe("Spec: Delegated Completion Delivery", () => {
   });
   const context = { version: 1, records: [], botId: bot.id, botRevision: bot.revision } as const;
 
+  const startChat = (name: string, botChat: "home" | "chat" = "home", botRevision = bot.revision) =>
+    Thread.create(Thread.ref(name), {
+      initialMessage: {
+        messageId: MessageId.make(`open-${name}`),
+        text: "Begin the review.",
+        context: { ...context, botChat, botRevision },
+        attachments: [],
+      },
+    });
+
+  it.effect(
+    "keeps a Bot Home on its own thread through follow-ups, queued steers and forks",
+    () => {
+      const home = Thread.ref("review-home");
+      const fork = Thread.ref("review-fork");
+      return withBot(
+        Story.when(startChat("review-home")),
+        Story.turnStarts(
+          home,
+          /LOOK_FOR_COUNTEREXAMPLES[\s\S]*audit[\s\S]*Check the budget[\s\S]*Begin the review/,
+        ),
+        Story.shell(home, (shell) => assert.deepEqual(shell.bot, { id: bot.id, kind: "home" })),
+        Story.when(Thread.steer(home, "Review part two.")),
+        Story.runs(home, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(home)),
+        Story.turnStarts(
+          home,
+          /^(?![\s\S]*disabled-skill)[\s\S]*LOOK_FOR_COUNTEREXAMPLES[\s\S]*Review part two/,
+        ),
+        Story.emit(Provider.turnCompleted(home)),
+        Story.when(Thread.send(home, "One more.")),
+        Story.turnStarts(home, /LOOK_FOR_COUNTEREXAMPLES[\s\S]*One more/),
+        Story.emit(Provider.turnCompleted(home)),
+        Story.projection(home, (p) => {
+          assert.deepEqual(p.thread.bot, { id: bot.id, kind: "home" });
+          assert.isEmpty(p.subagents);
+          assert.deepEqual(
+            p.messages.filter((m) => m.role === "user").map((m) => m.text),
+            ["Begin the review.", "Review part two.", "One more."],
+          );
+        }),
+        Story.when(Thread.fork(home, fork)),
+        Story.shell(fork, (shell) => assert.deepEqual(shell.bot, { id: bot.id, kind: "chat" })),
+      );
+    },
+  );
+
+  it.effect("refreshes the Bot on a queued follow-up and fails closed after removal", () => {
+    const home = Thread.ref("edited");
+    const revised = { ...bot, revision: 3, prompt: "CHECK_DESIGN", memory: "Check the scope." };
+    return withBot(
+      Story.when(startChat("edited")),
+      Story.turnStarts(home, /LOOK_FOR_COUNTEREXAMPLES/),
+      Story.when(Thread.queue(home, "Read this again.")),
+      Story.updateSettings({
+        botProfiles: [revised],
+        botProfilesBase: [{ botId: bot.id, botRevision: bot.revision }],
+      }),
+      Story.emit(Provider.turnCompleted(home)),
+      Story.turnStarts(
+        home,
+        /^(?![\s\S]*(?:LOOK_FOR_COUNTEREXAMPLES|Check the budget))[\s\S]*CHECK_DESIGN[\s\S]*Check the scope[\s\S]*Read this again/,
+      ),
+      Story.emit(Provider.turnCompleted(home)),
+      Story.updateSettings({
+        botProfiles: [],
+        botProfilesBase: [{ botId: bot.id, botRevision: revised.revision }],
+      }),
+      Story.when(Thread.send(home, "This must not run.")),
+      Story.runs(home, ["completed", "completed", "failed"]),
+      Story.projection(home, (p) => {
+        assert.isEmpty(p.subagents);
+        assert.isTrue(
+          p.turnItems.some((item) => item.type === "error" && item.title === "Bot unavailable"),
+        );
+      }),
+    );
+  });
+
+  it.effect("does not delegate a task when its chat's owner has been deleted", () => {
+    const home = Thread.ref("deleted-owner");
+    const writer = { ...bot, id: "writer", name: "Writer", revision: 1 };
+    return withBot(
+      Story.when(startChat("deleted-owner")),
+      Story.turnStarts(home, /LOOK_FOR_COUNTEREXAMPLES/),
+      Story.emit(Provider.turnCompleted(home)),
+      Story.updateSettings({
+        botProfiles: [writer],
+        botProfilesBase: [{ botId: bot.id, botRevision: bot.revision }],
+      }),
+      Story.when(
+        Thread.send(home, "Do not delegate.", {
+          context: { ...context, botId: writer.id, botRevision: writer.revision },
+        }),
+      ),
+      Story.runs(home, ["completed", "failed"]),
+      Story.projection(home, (p) => {
+        assert.isEmpty(p.subagents);
+        assert.isTrue(
+          p.turnItems.some((item) => item.type === "error" && item.title === "Bot unavailable"),
+        );
+      }),
+    );
+  });
+
+  it.effect("rejects a stale Bot launch or a second active Home, including on restore", () => {
+    const home = Thread.ref("home");
+    const next = Thread.ref("next");
+    return withBot(
+      Story.when(startChat("stale", "home", 1)),
+      Story.rejected("OrchestratorDispatchError", /available Bot/),
+      Story.when(startChat("home")),
+      Story.turnStarts(home, /LOOK_FOR_COUNTEREXAMPLES/),
+      Story.emit(Provider.turnCompleted(home)),
+      Story.when(startChat("duplicate")),
+      Story.rejected("OrchestratorDispatchError", /already has a Home/),
+      Story.when(Thread.archive(home)),
+      Story.call(Provider.unloadThread, { threadId: home }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(startChat("next")),
+      Story.turnStarts(next, /LOOK_FOR_COUNTEREXAMPLES/),
+      Story.emit(Provider.turnCompleted(next)),
+      Story.when(Thread.unarchive(home)),
+      Story.rejected("OrchestratorDispatchError", /already has a Home/),
+      Story.when(Thread.archive(next)),
+      Story.call(Provider.unloadThread, { threadId: next }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(home)),
+      Story.shell(home, (shell) => assert.deepEqual(shell.bot, { id: bot.id, kind: "home" })),
+    );
+  });
+
+  it.effect(
+    "permits a one-off Bot in a chat without changing the owner or its completion prompt",
+    () => {
+      const chat = Thread.ref("review-chat");
+      const parentRun = derive.run({ threadId: chat, ordinal: 2 });
+      const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${parentRun}`) });
+      const writer = { ...bot, id: "writer", name: "Writer", prompt: "REWRITE_IN_ENGLISH" };
+      return Story.make({
+        name: "bot-chat",
+        settings: { botProfiles: [bot, writer] },
+        providers: { codex: { prefersMessageReferences: true } },
+      })(
+        Story.when(startChat("review-chat", "chat")),
+        Story.turnStarts(chat, /LOOK_FOR_COUNTEREXAMPLES/),
+        Story.emit(Provider.turnCompleted(chat)),
+        Story.when(
+          Thread.send(chat, "Take over.", {
+            context: { ...context, botId: writer.id, botChat: "home" },
+          }),
+        ),
+        Story.rejected("OrchestratorDispatchError", /regular message/),
+        Story.when(Thread.send(chat, "Draft it.", { context: { ...context, botId: writer.id } })),
+        Story.turnStarts(
+          child,
+          /^(?![\s\S]*LOOK_FOR_COUNTEREXAMPLES)[\s\S]*REWRITE_IN_ENGLISH[\s\S]*Draft it/,
+        ),
+        Story.shell(child, (shell) => assert.deepEqual(shell.bot, { id: writer.id, kind: "task" })),
+        Story.emit(Provider.assistantMessage(child, "Here is a draft.")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(chat, /LOOK_FOR_COUNTEREXAMPLES[\s\S]*task_status/),
+        Story.emit(Provider.turnCompleted(chat)),
+        Story.shell(chat, (shell) => assert.deepEqual(shell.bot, { id: bot.id, kind: "chat" })),
+      );
+    },
+  );
+
   it.effect(
     "runs an explicitly selected Bot once in a fresh child and returns only its answer",
     () => {
@@ -66,7 +234,7 @@ describe("Spec: Delegated Completion Delivery", () => {
             (row) => row.type === "user_message" && row.text === "Check this result.",
           );
           assert.deepEqual(item?.type === "user_message" ? item.context : undefined, context);
-          assert.equal(p.subagents[0]?.title, "@Reviewer");
+          assert.equal(p.subagents[0]?.title, "@Reviewer · Check this result.");
           assert.equal(p.subagents[0]?.prompt, "Check this result.");
         }),
         Story.emit(Provider.assistantMessage(child, "REVIEW_COMPLETE")),
@@ -107,6 +275,13 @@ describe("Spec: Delegated Completion Delivery", () => {
           Thread.editQueued(parent, 0, {
             text: original,
             context: { version: 1, records: [], botId: bot.id },
+          }),
+        ),
+        Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
+        Story.when(
+          Thread.editQueued(parent, 0, {
+            text: original,
+            context: { ...context, botChat: "home" },
           }),
         ),
         Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
@@ -154,13 +329,14 @@ describe("Spec: Delegated Completion Delivery", () => {
         Thread.create(parent, {
           initialMessage: {
             messageId: MessageId.make("first-request"),
-            text: "Look over the data.",
+            text: "Look over the data.\nDo not include this line in the title.",
             context,
             attachments: [],
           },
         }),
       ),
       Story.turnStarts(child, /LOOK_FOR_COUNTEREXAMPLES[\s\S]*Look over the data/),
+      Story.shell(child, (shell) => assert.equal(shell.title, "@Reviewer · Look over the data.")),
       Story.emit(Provider.assistantMessage(child, "Needs more data.")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, taskReference),

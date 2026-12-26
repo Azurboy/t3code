@@ -838,6 +838,7 @@ export interface ShellSnapshotOptions {
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
+  | "bot"
   | "id"
   | "projectId"
   | "lineage"
@@ -1021,6 +1022,7 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly findBotHome: (botId: string) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -2696,6 +2698,7 @@ export function threadShellFromProjection(
     ...(projection.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(projection.thread.bot === undefined ? {} : { bot: projection.thread.bot }),
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
@@ -3006,6 +3009,7 @@ function shellFromState(input: {
     ...(input.state.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: input.state.thread.delegatedFrom }),
+    ...(input.state.thread.bot === undefined ? {} : { bot: input.state.thread.bot }),
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
@@ -14701,6 +14705,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
+    const findBotHome = Effect.fn("ProjectionStore.findBotHome")(function* (botId: string) {
+      const [home] = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND ${indexedField("$.bot.id")} IS NOT NULL
+          AND ${indexedField("$.bot.id")} = ${botId}
+          AND ${indexedField("$.bot.kind")} = 'home'
+        LIMIT 1
+      `;
+      return home === undefined ? null : ThreadId.make(home.thread_id);
+    }, Effect.mapError(shellSnapshotReadError));
+
     const findWelcomeThreadId = Effect.fn("ProjectionStore.findWelcomeThreadId")(function* (
       projectId: ProjectId,
     ) {
@@ -14774,8 +14790,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
+      // A small covering index keeps ordinary shell snapshots from reading every thread payload.
+      const botRows = yield* sql<{
+        readonly thread_id: string;
+        readonly id: string;
+        readonly kind: NonNullable<OrchestrationV2ThreadShell["bot"]>["kind"];
+      }>`
+        SELECT t.thread_id, ${indexedField("$.bot.id")} AS id, ${indexedField("$.bot.kind")} AS kind
+        FROM orchestration_v2_projection_threads t
+          INDEXED BY orchestration_v2_projection_threads_bot_idx
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND ${indexedField("$.bot.id")} IS NOT NULL
+      `;
+      const bots = new Map(botRows.map(({ thread_id, id, kind }) => [thread_id, { id, kind }]));
       return rows.map((row): ActiveShellIndexEntry => ({
         id: ThreadId.make(row.thread_id),
+        bot: bots.get(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
@@ -15113,6 +15143,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      findBotHome: readOnReader(findBotHome),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

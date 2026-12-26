@@ -361,10 +361,10 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     if (chat.botSelection) {
-      const profiles = appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId))
-        ?.settings.botProfiles;
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId));
       if (
-        !profiles?.some(
+        (chat.botSelection.botChat && config?.botChats !== true) ||
+        !config?.settings.botProfiles?.some(
           (bot) =>
             bot.id === chat.botSelection?.botId && bot.revision === chat.botSelection.botRevision,
         )

@@ -1,3 +1,4 @@
+import { BotHome } from "./BotHome";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -11,7 +12,7 @@ import {
   type BotDraft,
 } from "@t3tools/client-runtime/bots";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -27,8 +28,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 export function ComposerBotsSheet(props: {
   readonly environmentId: EnvironmentId;
+  readonly homeId: string | undefined;
   readonly selectedId: string | undefined;
-  readonly projectId?: string | undefined;
+  readonly projectId?: ProjectId | undefined;
   readonly onPick: (bot?: BotProfile) => void;
   readonly onClose: () => void;
 }) {
@@ -38,6 +40,12 @@ export function ComposerBotsSheet(props: {
       serverEnvironment.configValueAtom(props.environmentId),
       (config) => config?.settings.botProfiles,
     ) ?? [];
+  const hasChats = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.botChats === true,
+  );
+  const [homeId, setHomeId] = useState<string | null>(props.homeId ?? null);
+  const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const writable = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(props.environmentId),
   );
@@ -120,7 +128,7 @@ export function ComposerBotsSheet(props: {
       dismissDisabled={saving}
     >
       <ScrollView
-        key={editor ? "edit" : "list"}
+        key={editor ? "edit" : (homeBot?.id ?? "list")}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -207,6 +215,15 @@ export function ComposerBotsSheet(props: {
               />
             ) : null}
           </>
+        ) : homeBot ? (
+          <BotHome
+            environmentId={props.environmentId}
+            projectId={props.projectId}
+            bot={homeBot}
+            onBack={() => setHomeId(null)}
+            {...(writable ? { onEdit: () => openEditor(botDraft(homeBot), homeBot) } : {})}
+            onClose={props.onClose}
+          />
         ) : (
           <>
             <Text className="text-sm text-foreground-muted">
@@ -237,7 +254,9 @@ export function ComposerBotsSheet(props: {
                     ) : null}
                   </View>
                 </Pressable>
-                {writable ? (
+                {hasChats ? (
+                  <Chip label={m(msg("Home"))} onPress={() => setHomeId(bot.id)} />
+                ) : writable ? (
                   <Chip label={m(msg("Edit"))} onPress={() => openEditor(botDraft(bot), bot)} />
                 ) : null}
               </View>

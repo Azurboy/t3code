@@ -2384,7 +2384,7 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, botSelection, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
@@ -2412,6 +2412,8 @@ export function retargetNewTaskDraft(
       ...current,
       [draftKey]: {
         ...retained,
+        // A profile id and revision are meaningful only on the machine that issued them.
+        ...(botSelection && stamp?.environmentId === project.environmentId ? { botSelection } : {}),
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
         attachments,
         project: {
@@ -2519,6 +2521,22 @@ export const newTaskComposerDraftsAtom = Atom.make((get): ComposerDraftsByKey =>
   );
   return matching.length === 0 ? EMPTY_DRAFTS : Object.fromEntries(matching);
 }).pipe(Atom.withEquality(sameDrafts));
+
+/** A sent new-task draft loses its project stamp and Bot selection when the outbox takes it. */
+export const botHomeDraftAtom = Atom.family(
+  ({ environmentId, botId }: { readonly environmentId: EnvironmentId; readonly botId: string }) =>
+    Atom.make((get) => {
+      for (const [draftId, draft] of Object.entries(get(newTaskComposerDraftsAtom)).reverse()) {
+        if (
+          draft.project?.environmentId === environmentId &&
+          draft.botSelection?.botChat === "home" &&
+          draft.botSelection.botId === botId
+        )
+          return { draftId, environmentId, projectId: draft.project.projectId };
+      }
+      return null;
+    }),
+);
 
 type ComposerDraftUploadSource = Pick<ComposerDraft, "attachments" | "project">;
 type ComposerDraftUploadSources = Readonly<Record<string, ComposerDraftUploadSource>>;

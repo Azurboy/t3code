@@ -1,4 +1,4 @@
-import { BOT_LIMITS, BotProfiles, BotSelection } from "./bots.ts";
+import { BOT_LIMITS, BotProfileRevision, BotProfiles } from "./bots.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -2464,7 +2464,7 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   botProfiles: Schema.optionalKey(BotProfiles),
   botProfilesBase: Schema.optionalKey(
-    Schema.Array(BotSelection).check(Schema.isMaxLength(BOT_LIMITS.profiles)),
+    Schema.Array(BotProfileRevision).check(Schema.isMaxLength(BOT_LIMITS.profiles)),
   ),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

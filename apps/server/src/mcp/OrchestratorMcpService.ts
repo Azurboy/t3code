@@ -151,7 +151,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
-import { firstLineTitle } from "./firstLineTitle.ts";
+import { botTaskTitle, firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -3591,7 +3591,7 @@ const make = Effect.gen(function* () {
             "That Bot is unavailable or changed. Check orchestrator_capabilities before delegating.",
           );
         }
-        title = firstLineTitle(title ? `@${bot.name} · ${title}` : `@${bot.name}`);
+        title = botTaskTitle(bot.name, title ?? input.task);
       }
       if (
         input.target?.projectId !== undefined &&

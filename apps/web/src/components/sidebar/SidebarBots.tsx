@@ -1,14 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { botChats } from "@t3tools/client-runtime/bot-chats";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile } from "@t3tools/contracts/bots";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
-import { PlusIcon, Settings2Icon, SquarePenIcon } from "lucide-react";
+import {
+  AtSignIcon,
+  MessagesSquareIcon,
+  PlusIcon,
+  Settings2Icon,
+  SquarePenIcon,
+} from "lucide-react";
 import { useState } from "react";
 
-import type { ComposerThreadTarget } from "~/composerDraftStore";
+import {
+  type BotChatDraft,
+  type ComposerThreadTarget,
+  DraftId,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
+import { cn } from "~/lib/utils";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
@@ -25,12 +39,18 @@ export function SidebarBots({
   hostLabel,
   project,
   target,
+  threads,
+  onOpenThread,
+  onOpenDraft,
   onChoose,
 }: {
   environmentId: EnvironmentId;
   hostLabel: string | undefined;
   project: (ScopedProjectRef & { name: string }) | null;
   target: ComposerThreadTarget | null;
+  threads: readonly EnvironmentThreadShell[];
+  onOpenThread: (thread: ScopedThreadRef) => void;
+  onOpenDraft: (draftId: DraftId) => void;
   onChoose: () => void;
 }) {
   const gt = useGT();
@@ -38,31 +58,82 @@ export function SidebarBots({
     serverEnvironment.settingsValueAtom(environmentId),
     (settings) => settings?.botProfiles,
   );
+  const supportsChats = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.botChats === true,
+  );
+  const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const draftBot = typeof target === "string" ? drafts[target]?.botChat : undefined;
   const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canAsk = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [showAll, setShowAll] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const [editing, setEditing] = useState<"new" | BotProfile | null>(null);
   const composer = useComposerHandleContext();
   const newThread = useNewThreadHandler();
   const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   if (!profiles || (!canEdit && profiles.length === 0)) return null;
-  const canStart = canAsk && (project !== null || scratchWorkspaceRootFor(environmentId) !== null);
-  const ask = async (bot: BotProfile, fresh: boolean) => {
-    let destination = fresh ? null : target;
-    if (!destination) {
-      const scratch = project ? null : await openScratchProject(environmentId);
-      const ref = project ?? (scratch && scopeProjectRef(environmentId, scratch.id));
-      if (!ref) return;
-      const opened = await newThread(ref);
+  const hasScratch = scratchWorkspaceRootFor(environmentId) !== null;
+  const canStart = canAsk && (project !== null || hasScratch);
+  const botThreads = supportsChats
+    ? threads.filter((thread) => thread.environmentId === environmentId && thread.bot)
+    : [];
+  // An unsent Home belongs to its host even if the scratch project is temporarily unavailable.
+  const homeDrafts = new Map<string, DraftId>();
+  if (supportsChats) {
+    for (const [draftId, value] of Object.entries(drafts)) {
+      if (
+        !value.promotedTo &&
+        value.environmentId === environmentId &&
+        value.botChat?.environmentId === environmentId &&
+        value.botChat.kind === "home"
+      ) {
+        homeDrafts.set(value.botChat.id, DraftId.make(draftId));
+      }
+    }
+  }
+  const currentThreadId = target && typeof target !== "string" ? target.threadId : null;
+  const activeBot = draftBot ?? botThreads.find((thread) => thread.id === currentThreadId)?.bot;
+
+  const ask = (bot: BotProfile, destination: ComposerThreadTarget) => {
+    selectBot(destination, environmentId, bot);
+    onChoose();
+    composer?.current?.focusAtEnd();
+  };
+  const start = (bot: BotProfile, kind: BotChatDraft["kind"] | "once") => {
+    if (opening) return;
+    setOpening(true);
+    const openChat = async () => {
+      // A Home must never implicitly grant its bot the project that happens to be open.
+      let ref: ScopedProjectRef | null = kind === "home" ? null : project;
+      if (!ref && hasScratch) {
+        const scratch = await openScratchProject(environmentId);
+        if (!scratch) return;
+        ref = scopeProjectRef(environmentId, scratch.id);
+      }
+      const opened =
+        ref &&
+        (await newThread(
+          ref,
+          kind === "once"
+            ? undefined
+            : {
+                botChat: { environmentId, id: bot.id, kind },
+              },
+        ));
       if (!opened) {
         toastManager.add({ type: "warning", title: gt`Open a project to start a bot chat.` });
         return;
       }
-      destination = opened.draftId;
-    }
-    selectBot(destination, environmentId, bot);
-    onChoose();
-    composer?.current?.focusAtEnd();
+      if (kind === "once") ask(bot, opened.draftId);
+      else onChoose();
+    };
+    void openChat()
+      .catch(() => {
+        toastManager.add({ type: "error", title: gt`Could not open this bot chat.` });
+      })
+      .finally(() => setOpening(false));
   };
   return (
     <div className="mb-1">
@@ -98,51 +169,143 @@ export function SidebarBots({
             <T>Create your first bot</T>
           </button>
         ) : (
-          profiles.map((bot) => (
-            <div
-              key={bot.id}
-              className="group/bot flex items-center gap-0.5 rounded-md pe-1 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover"
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
-                aria-label={gt`Ask ${{ name: bot.name }}`}
-                disabled={target ? !canAsk : !canStart}
-                onClick={() => void ask(bot, false)}
-              >
-                <span aria-hidden className="w-5 shrink-0 truncate text-center">
-                  {bot.avatar}
-                </span>
-                <span className="truncate" dir="auto">
-                  {bot.name}
-                </span>
-              </button>
-              <div className="flex items-center gap-0.5 pointer-fine:opacity-0 pointer-fine:group-focus-within/bot:opacity-100 pointer-fine:group-hover/bot:opacity-100">
-                {canStart && target ? (
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    title={gt`Start a chat with ${{ name: bot.name }}`}
-                    aria-label={gt`Start a chat with ${{ name: bot.name }}`}
-                    onClick={() => void ask(bot, true)}
+          profiles.map((bot) => {
+            const { home, chats, items } = botChats(botThreads, bot.id);
+            const homeDraft = homeDrafts.get(bot.id);
+            const selected = activeBot?.id === bot.id;
+            const attention = items.needsYou.length + items.blocked.length;
+            const activeHome = selected && activeBot.kind === "home";
+            const canAskHere = canAsk && target !== null && !draftBot;
+            const open = () => {
+              if (!supportsChats) {
+                if (target) ask(bot, target);
+                else void start(bot, "once");
+              } else if (home) {
+                onOpenThread(scopeThreadRef(environmentId, home.id));
+              } else if (homeDraft) {
+                onOpenDraft(homeDraft);
+              } else if (hasScratch) {
+                void start(bot, "home");
+              }
+            };
+            const visible = showAll === bot.id ? chats : chats.slice(0, 5);
+            const startLabel = project
+              ? gt`Start a chat with ${{ name: bot.name }} in ${{ project: project.name }}`
+              : gt`Start a chat with ${{ name: bot.name }}`;
+            return (
+              <div key={bot.id}>
+                <div
+                  className={cn(
+                    "group/bot flex items-center gap-0.5 rounded-md pe-1 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
+                    activeHome && "bg-sidebar-row-active text-sidebar-foreground",
+                  )}
+                >
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+                    aria-label={
+                      supportsChats
+                        ? gt`Open ${{ name: bot.name }}’s home chat`
+                        : gt`Ask ${{ name: bot.name }}`
+                    }
+                    aria-description={attention > 0 ? gt`Needs attention` : undefined}
+                    aria-current={activeHome ? "page" : undefined}
+                    disabled={
+                      supportsChats
+                        ? !home && !homeDraft && (!canAsk || !hasScratch || opening)
+                        : target
+                          ? !canAskHere
+                          : !canStart || opening
+                    }
+                    onClick={open}
                   >
-                    <SquarePenIcon aria-hidden />
-                  </Button>
-                ) : null}
-                {canEdit ? (
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    title={gt`Edit ${{ name: bot.name }}`}
-                    aria-label={gt`Edit ${{ name: bot.name }}`}
-                    onClick={() => setEditing(bot)}
+                    <span aria-hidden className="w-5 shrink-0 truncate text-center">
+                      {bot.avatar}
+                    </span>
+                    <span className="truncate" dir="auto">
+                      {bot.name}
+                    </span>
+                    {attention > 0 ? (
+                      <span className="ms-auto shrink-0 text-xs font-medium tabular-nums text-warning-foreground">
+                        {attention}
+                      </span>
+                    ) : null}
+                  </button>
+                  <div
+                    className={cn(
+                      "flex items-center gap-0.5",
+                      !selected &&
+                        "pointer-fine:opacity-0 pointer-fine:group-focus-within/bot:opacity-100 pointer-fine:group-hover/bot:opacity-100",
+                    )}
                   >
-                    <Settings2Icon aria-hidden />
-                  </Button>
+                    {supportsChats && canAskHere && !selected ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        title={gt`Ask ${{ name: bot.name }} on the next message`}
+                        aria-label={gt`Ask ${{ name: bot.name }}`}
+                        onClick={() => ask(bot, target)}
+                      >
+                        <AtSignIcon aria-hidden />
+                      </Button>
+                    ) : null}
+                    {canStart && (supportsChats || target) ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        title={startLabel}
+                        aria-label={startLabel}
+                        disabled={opening}
+                        onClick={() => void start(bot, supportsChats ? "chat" : "once")}
+                      >
+                        <SquarePenIcon aria-hidden />
+                      </Button>
+                    ) : null}
+                    {canEdit ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        title={gt`Edit ${{ name: bot.name }}`}
+                        aria-label={gt`Edit ${{ name: bot.name }}`}
+                        onClick={() => setEditing(bot)}
+                      >
+                        <Settings2Icon aria-hidden />
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+                {selected && chats.length > 0 ? (
+                  <div className="ms-4 border-s border-sidebar-border ps-2">
+                    {visible.map((chat) => (
+                      <button
+                        type="button"
+                        key={chat.id}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          chat.id === currentThreadId &&
+                            "bg-sidebar-row-active text-sidebar-foreground",
+                        )}
+                        aria-current={chat.id === currentThreadId ? "page" : undefined}
+                        onClick={() => onOpenThread(scopeThreadRef(environmentId, chat.id))}
+                      >
+                        <MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />
+                        <bdi className="truncate">{chat.title}</bdi>
+                      </button>
+                    ))}
+                    {chats.length > 5 ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="compact"
+                        onClick={() => setShowAll(showAll === bot.id ? null : bot.id)}
+                      >
+                        {showAll === bot.id ? gt`Show fewer` : gt`Show all chats`}
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
-            </div>
-          ))
+            );
+          })
         )
       ) : null}
       {editing ? (

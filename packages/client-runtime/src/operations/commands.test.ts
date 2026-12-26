@@ -273,6 +273,7 @@ describe("V2 environment commands", () => {
         commandId: CommandId.make("launch-existing-worktree"),
         botId: "review",
         botRevision: 3,
+        botChat: "chat",
         threadId: v2ThreadId,
         message: {
           messageId: MessageId.make("message-existing-worktree"),
@@ -299,7 +300,9 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(launches[0]).toMatchObject({
-        initialMessage: { context: { version: 1, records: [], botId: "review", botRevision: 3 } },
+        initialMessage: {
+          context: { version: 1, records: [], botId: "review", botRevision: 3, botChat: "chat" },
+        },
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,

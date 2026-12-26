@@ -205,6 +205,7 @@ import {
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
+  botHomeDraftAtom,
   findNewTaskDraftKeys,
   flushComposerDrafts,
   getComposerCloudAccountId,
@@ -1459,6 +1460,28 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(second).text).toBe("second idea");
   });
 
+  it("reopens only the unsent Home on this machine, even before the first keystroke", () => {
+    const environmentId = EnvironmentId.make("laptop");
+    const projectId = ProjectId.make("scratch");
+    const home = botHomeDraftAtom({ environmentId, botId: "reviewer" });
+    const selection = { botId: "reviewer", botRevision: 1, botChat: "home" } as const;
+    const draftId = createNewTaskDraft({ environmentId, projectId });
+    updateComposerDraftSettings(draftId, { botSelection: selection });
+    expect(appAtomRegistry.get(home)).toEqual({ environmentId, projectId, draftId });
+    setComposerDraftText(draftId, "Keep the pending review");
+    const other = createNewTaskDraft({ environmentId: EnvironmentId.make("desktop"), projectId });
+    updateComposerDraftSettings(other, { botSelection: selection });
+    const chat = createNewTaskDraft({ environmentId, projectId });
+    updateComposerDraftSettings(chat, { botSelection: { ...selection, botChat: "chat" } });
+    expect(appAtomRegistry.get(home)?.draftId).toBe(draftId);
+    expect(getComposerDraftSnapshot(draftId).text).toBe("Keep the pending review");
+    clearComposerDraftContent(draftId, {
+      clearModelSelection: true,
+      clearWorkspaceSelection: true,
+    });
+    expect(appAtomRegistry.get(home)).toBeNull();
+  });
+
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),
@@ -1757,6 +1780,7 @@ describe("mobile composer drafts", () => {
       [key]: {
         ...getComposerDraftSnapshot(key),
         text: "Ship it",
+        botSelection: { botId: "reviewer", botRevision: 3, botChat: "chat" },
         attachments: [uploadedElsewhere, uploadedOnTarget],
       },
     });
@@ -1766,6 +1790,7 @@ describe("mobile composer drafts", () => {
       projectId: ProjectId.make("project-2"),
     });
 
+    expect(getComposerDraftSnapshot(key).botSelection).toBeUndefined();
     expect(getComposerDraftSnapshot(key).attachments).toEqual([
       {
         id: "image-1",

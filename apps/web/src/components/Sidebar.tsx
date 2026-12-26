@@ -3894,6 +3894,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarBots
               key={botEnvironmentId}
               environmentId={botEnvironmentId}
+              threads={threads}
+              onOpenThread={navigateToThread}
+              onOpenDraft={navigateToDraft}
               hostLabel={
                 environments.length > 1 ? environmentLabelById.get(botEnvironmentId) : undefined
               }

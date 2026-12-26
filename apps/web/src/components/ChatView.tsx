@@ -107,6 +107,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
+import { BotChatBar, BotItems } from "./chat/BotChat";
 import { useBotBanner } from "./chat/botSelection";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -1608,7 +1609,7 @@ export default function ChatView(props: ChatViewProps) {
       hasRuntime: activeRuntime !== null,
       activeProviderThreadId: serverThread?.activeProviderThreadId ?? null,
     });
-  const machineLocked = workspaceLocked || hasSecuredKeys;
+  const machineLocked = workspaceLocked || hasSecuredKeys || draftThread?.botChat !== undefined;
   // onEnvironmentChange only retargets an unsent draft. machineLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
@@ -3212,6 +3213,7 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const [botItemsExpanded, setBotItemsExpanded] = useState(true);
   const selectedBotBanner = useBotBanner(composerDraftTarget, environmentId, settings.botProfiles);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
@@ -4194,6 +4196,15 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const bot = isLocalDraftThread ? draftThread?.botChat : activeThreadShell?.bot;
+  const botChat =
+    !embedded && bot && serverConfig?.botChats === true
+      ? { environmentId, threadId: activeThread.id, bot }
+      : null;
+  const botItemsSheet = prefersPlanSidebarSheet || rightPanelPresent;
+  const botProfile = botChat
+    ? settings.botProfiles?.find((profile) => profile.id === botChat.bot.id)
+    : undefined;
 
   const content = (
     <div
@@ -4271,6 +4282,16 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
+        {botChat ? (
+          <BotChatBar
+            key={botChat.threadId}
+            {...botChat}
+            profile={botProfile}
+            sheet={botItemsSheet}
+            expanded={botItemsExpanded}
+            onToggle={() => setBotItemsExpanded(!botItemsExpanded)}
+          />
+        ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
@@ -4486,11 +4507,22 @@ export default function ChatView(props: ChatViewProps) {
                             : undefined
                         }
                       >
-                        <DraftHeroHeadline
-                          draftId={draftId}
-                          activeProjectRef={activeProjectRef}
-                          activeProjectTitle={activeProject?.title ?? null}
-                        />
+                        {draftThread?.botChat?.kind === "home" ? (
+                          <h1 className="truncate text-center text-2xl font-normal text-foreground tracking-tight sm:text-3xl">
+                            {botProfile ? (
+                              <>
+                                <span aria-hidden>{botProfile.avatar}</span>{" "}
+                                <bdi>{botProfile.name}</bdi>
+                              </>
+                            ) : null}
+                          </h1>
+                        ) : (
+                          <DraftHeroHeadline
+                            draftId={draftId}
+                            activeProjectRef={activeProjectRef}
+                            activeProjectTitle={activeProject?.title ?? null}
+                          />
+                        )}
                       </div>
                     </div>
                   ) : null}
@@ -4914,6 +4946,14 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          {botChat && !botItemsSheet && botItemsExpanded ? (
+            <aside
+              aria-label={gt`Items`}
+              className="flex w-64 shrink-0 flex-col border-s border-border/60 bg-muted/15 xl:w-72"
+            >
+              <BotItems key={botChat.bot.id} {...botChat} />
+            </aside>
+          ) : null}
         </div>
 
         {embedded ? null : (

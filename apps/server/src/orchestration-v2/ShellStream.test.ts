@@ -187,6 +187,17 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
+  it("retains a bounded recent list per Bot plus older tasks still awaiting attention", () => {
+    const tasks = Array.from({ length: 27 }, (_, i) =>
+      row(`task-${i}`, "root", {
+        bot: { id: "reviewer", kind: "task" },
+        ...(i === 0 ? { activityRunStatus: "running" as const } : {}),
+      }),
+    );
+    const other = row("writer", "root", { bot: { id: "writer", kind: "task" } });
+    expect(omitIdleSubagentShells([other, ...tasks])).toEqual([other, tasks[0], ...tasks.slice(2)]);
+  });
+
   it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
     const threads = [
       row("root", null),
@@ -483,7 +494,23 @@ describe("omitOlderSettledShells", () => {
           });
         // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
         const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
-        const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
+        const home = row("bot-home", 40, { bot: { id: "reviewer", kind: "home" } });
+        const task = {
+          ...idleChild,
+          id: ThreadId.make("bot-task"),
+          bot: { id: "reviewer", kind: "task" as const },
+        };
+        const all = [
+          ...newest,
+          ...steps,
+          old,
+          moved,
+          remoteParent,
+          remoteChildParent,
+          idleChild,
+          home,
+          task,
+        ];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: Effect.succeed(
@@ -514,8 +541,10 @@ describe("omitOlderSettledShells", () => {
           "thread:import:moved",
           "remote-parent",
           "remote-child-parent",
+          "bot-home",
+          "bot-task",
         ]);
-        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
+        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 4 }]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

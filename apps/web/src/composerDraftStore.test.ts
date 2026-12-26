@@ -1166,6 +1166,48 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
   });
 
+  it("keeps a bot home, a separate chat and ordinary work apart through a reload", () => {
+    const store = useComposerDraftStore.getState();
+    const logicalKey = scopedProjectKey(projectRef);
+    const home = { environmentId: projectRef.environmentId, id: "reviewer", kind: "home" } as const;
+    const chat = { ...home, kind: "chat" } as const;
+    const chatId = DraftId.make("draft-extra-chat");
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      botChat: home,
+    });
+    store.setPrompt(otherDraftId, "Keep this in Home");
+    store.setDraftThreadContext(otherDraftId, { branch: "main" });
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, chatId, { botChat: chat });
+    expect(store.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
+    expect(store.getDraftSessionByLogicalProjectKey(logicalKey, undefined, home)?.draftId).toBe(
+      otherDraftId,
+    );
+    expect(store.getDraftSessionByLogicalProjectKey(logicalKey, undefined, chat)?.draftId).toBe(
+      chatId,
+    );
+    expect(
+      store.getDraftSessionByLogicalProjectKey(logicalKey, undefined, {
+        ...home,
+        environmentId: OTHER_TEST_ENVIRONMENT_ID,
+      }),
+    ).toBeNull();
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftThreadsByThreadKey[otherDraftId]).toMatchObject({
+      botChat: home,
+      logicalProjectKey: logicalKey,
+    });
+    expect(hydrated.draftThreadsByThreadKey[chatId]?.botChat).toEqual(chat);
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.botChat).toBeUndefined();
+    expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
+  });
+
   it("rotates a failed bootstrap thread id without losing its draft", () => {
     const store = useComposerDraftStore.getState();
     const retryThreadId = ThreadId.make("thread-retry");

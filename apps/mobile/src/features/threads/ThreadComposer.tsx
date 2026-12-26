@@ -1,3 +1,4 @@
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import { Chip } from "../../components/ui/Chip";
 import { ComposerBotsSheet } from "./ComposerBotsSheet";
@@ -357,14 +358,33 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? props.serverConfig?.settings.botProfiles
       : null;
   const [botsForDraft, setBotsForDraft] = useState<string | null>(null);
+  const threadBot =
+    props.serverConfig?.botChats === true && props.selectedThread.bot?.kind !== "task"
+      ? props.selectedThread.bot
+      : undefined;
+  const activeBot =
+    threadBot && props.serverConfig?.settings.botProfiles?.find((bot) => bot.id === threadBot.id);
   const selectedBot =
     botSelection &&
+    (!botSelection.botChat ||
+      (props.isDraft &&
+        props.serverConfig?.botChats === true &&
+        (botSelection.botChat !== "home" ||
+          (project && isScratchProject(project, props.serverConfig.scratchWorkspaceRoot))))) &&
     botProfiles?.find(
       (bot) => bot.id === botSelection.botId && bot.revision === botSelection.botRevision,
     );
   const setBot = (bot?: BotProfile) =>
     updateComposerDraftSettings(composerDraftKey, {
-      botSelection: bot ? { botId: bot.id, botRevision: bot.revision } : undefined,
+      botSelection: bot
+        ? {
+            botId: bot.id,
+            botRevision: bot.revision,
+            ...(botSelection?.botChat && botSelection.botId === bot.id
+              ? { botChat: botSelection.botChat }
+              : {}),
+          }
+        : undefined,
     });
   const botError =
     botSelection && !selectedBot
@@ -1038,7 +1058,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {botSelection ? (
           <View className="mb-2 flex-row items-center gap-2 px-2">
             <Chip
-              label={selectedBot ? `${selectedBot.avatar} ${selectedBot.name}` : gt`Bot`}
+              label={
+                selectedBot
+                  ? botSelection.botChat === "home"
+                    ? messages(msg`Home chat · ${{ name: selectedBot.name }}`)
+                    : botSelection.botChat === "chat"
+                      ? messages(msg`Bot chat · ${{ name: selectedBot.name }}`)
+                      : `${selectedBot.avatar} ${selectedBot.name}`
+                  : gt`Bot`
+              }
               trailingIcon="xmark"
               accessibilityLabel={gt`Remove Bot`}
               selected={!!selectedBot}
@@ -1049,12 +1077,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <Text className="flex-1 text-sm text-danger-foreground">{botError}</Text>
             ) : null}
           </View>
+        ) : threadBot && botProfiles ? (
+          <View className="mb-2 flex-row items-center px-2">
+            <Chip
+              label={
+                activeBot
+                  ? threadBot.kind === "home"
+                    ? messages(msg`Home chat · ${{ name: activeBot.name }}`)
+                    : messages(msg`Bot chat · ${{ name: activeBot.name }}`)
+                  : messages(msg("Bot unavailable"))
+              }
+              onPress={() => setBotsForDraft(composerDraftKey)}
+              disabled={isEditorLocked}
+            />
+          </View>
         ) : null}
         {botsForDraft === composerDraftKey && botProfiles ? (
           <ComposerBotsSheet
             key={composerDraftKey}
             environmentId={props.environmentId}
             selectedId={botSelection?.botId}
+            homeId={activeBot?.id}
             projectId={project?.id}
             onPick={setBot}
             onClose={() => setBotsForDraft(null)}

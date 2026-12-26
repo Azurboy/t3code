@@ -1619,10 +1619,11 @@ function OpenCommandPaletteDialog(props: {
       ? paletteRouteTarget.threadRef
       : paletteRouteTarget?.draftId;
   const bots = currentProjectEnvironmentId
-    ? serverConfigs.get(currentProjectEnvironmentId)?.settings.botProfiles
+    ? serverConfigs.get(currentProjectEnvironmentId)?.settings?.botProfiles
     : null;
   if (
     botTarget &&
+    !(typeof botTarget === "string" && activeDraftThread?.botChat) &&
     currentProjectEnvironmentId &&
     bots?.length &&
     readEnvironmentScope(currentProjectEnvironmentId, AuthOrchestrationOperateScope)

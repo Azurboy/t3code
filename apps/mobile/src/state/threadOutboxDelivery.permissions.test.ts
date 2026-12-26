@@ -461,6 +461,19 @@ describe("queued task launches", () => {
       },
     });
 
+  it("restores a pending Home chat when its host no longer supports Bot chats", async () => {
+    setOperateGrant("secondary", true);
+    const queued = queuedTask();
+    await state.manager.enqueue({
+      ...queued,
+      botSelection: { botId: "reviewer", botRevision: 3, botChat: "home" },
+    });
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.draftText).toContain(queued.text);
+    expect(remaining()).toEqual([]);
+  });
+
   it("deletes an unsent task when the host reconnects while confirmation is open", async () => {
     const queued = queuedTask();
     const environment = {

@@ -34,6 +34,7 @@ import {
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { botTaskPrompt } from "@t3tools/shared/bots";
+import { botTaskTitle } from "../mcp/firstLineTitle.ts";
 import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -1288,12 +1289,21 @@ export const layer: Layer.Layer<
           });
         },
       );
-      let providerMessage = originalMessage;
-      const botId = originalMessage.context?.botId;
-      if (botId !== undefined || originalMessage.context?.botRevision !== undefined) {
+      const { thread } = projection;
+      const chat = thread.bot?.kind === "task" ? undefined : thread.bot;
+      const selection = originalMessage.context;
+      // An explicit @mention delegates just this turn. A chat follows its saved profile by ID.
+      const direct =
+        chat !== undefined && (selection?.botId === undefined || selection.botChat !== undefined);
+      const botId = direct ? chat.id : selection?.botId;
+      let botPrompt: ((text: string) => string) | undefined;
+      if (
+        botId !== undefined ||
+        selection?.botRevision !== undefined ||
+        selection?.botChat !== undefined
+      ) {
         const settings = yield* serverSettings.getSettings;
         const bot = settings.botProfiles?.find((profile) => profile.id === botId);
-        const { thread } = projection;
         const delegated =
           originalMessage.createdBy === "agent" &&
           (originalMessage.creationSource === "server" ||
@@ -1303,11 +1313,18 @@ export const layer: Layer.Layer<
           originalMessage.senderThreadId === thread.lineage.parentThreadId;
         if (
           bot === undefined ||
-          bot.revision !== originalMessage.context?.botRevision ||
-          originalMessage.context?.guest !== undefined ||
+          // A delegated answer wakes this chat. Stop before dispatch if its owner is gone.
+          (chat !== undefined &&
+            !direct &&
+            !settings.botProfiles?.some((owner) => owner.id === chat.id)) ||
+          ((!direct || selection?.botId !== undefined) &&
+            bot.revision !== selection?.botRevision) ||
+          (selection?.botChat !== undefined &&
+            (selection.botChat !== chat?.kind || selection.botId !== chat.id)) ||
+          selection?.guest !== undefined ||
           originalMessage.linkedSender !== undefined ||
           (thread.linkOrigin != null && !thread.linkOrigin.adopted) ||
-          (!delegated && originalMessage.createdBy !== "user")
+          (!direct && !delegated && originalMessage.createdBy !== "user")
         ) {
           yield* settleStartFailure({
             signal: "bot-unavailable",
@@ -1316,7 +1333,7 @@ export const layer: Layer.Layer<
           });
           return;
         }
-        if (!delegated) {
+        if (!direct && !delegated) {
           // The dispatch commits both the child and this local turn's settlement. Only the
           // child executes the request. Its result wakes the parent through normal delivery.
           const result = yield* threads
@@ -1331,7 +1348,7 @@ export const layer: Layer.Layer<
               botId: bot.id,
               botRevision: bot.revision,
               task: originalMessage.text.trim() || "Review the attached material.",
-              title: `@${bot.name}`,
+              title: botTaskTitle(bot.name, originalMessage.text),
               modelSelection: run.modelSelection,
               runtimeMode: thread.runtimeMode,
               interactionMode: thread.interactionMode,
@@ -1355,15 +1372,18 @@ export const layer: Layer.Layer<
           });
           return;
         }
-        const tools = applyThreadToolOverrides(
-          resolveProjectSettings(settings, thread.projectId).settings,
-          thread.toolOverrides,
-        );
-        providerMessage = {
-          ...originalMessage,
-          text: botTaskPrompt(bot, originalMessage.text, thread.projectId, tools.disabledSkills),
-        };
+        if (!isSlashCommandMessage(originalMessage)) {
+          const tools = applyThreadToolOverrides(
+            resolveProjectSettings(settings, thread.projectId).settings,
+            thread.toolOverrides,
+          );
+          botPrompt = (text) => botTaskPrompt(bot, text, thread.projectId, tools.disabledSkills);
+        }
       }
+      const providerMessage =
+        botPrompt === undefined
+          ? originalMessage
+          : { ...originalMessage, text: botPrompt(originalMessage.text) };
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -2037,18 +2057,24 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const reference = withMessageReferences(originalMessage, session, opensThread);
+      const promptMessage =
+        reference === originalMessage
+          ? providerMessage
+          : botPrompt === undefined
+            ? reference
+            : { ...reference, text: botPrompt(reference.text) };
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        reference === originalMessage
           ? items
           : items.map((item) =>
               "type" in item &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
+                ? { ...item, text: reference.text }
                 : item,
             );
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
@@ -2401,7 +2427,8 @@ export const layer: Layer.Layer<
                   "skipped" in item ||
                   ("type" in item &&
                     item.type === "user_message" &&
-                    item.context?.botId !== undefined)
+                    item.context?.botId !== undefined &&
+                    item.context.botChat === undefined)
                     ? []
                     : [item],
                 );
@@ -3211,7 +3238,7 @@ export const layer: Layer.Layer<
               .filter(
                 (item) =>
                   item.type === "user_message" &&
-                  item.context?.botId === undefined &&
+                  (item.context?.botId === undefined || item.context.botChat !== undefined) &&
                   item.runId !== null &&
                   unansweredRunIds.has(item.runId),
               )

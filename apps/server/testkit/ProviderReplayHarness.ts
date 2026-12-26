@@ -433,6 +433,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provideMerge(layerServerSettings),
     Layer.provide(
       Layer.mergeAll(
         options.providerInstances === undefined
@@ -448,7 +449,6 @@ export function layerWithRegistry<Error>(
             ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
-        layerServerSettings,
         layerServerConfig,
       ),
     ),

@@ -58,6 +58,8 @@ export const describeStep = (step: Step): string => {
       return `${step.threadId} focus=${String(step.expected)}`;
     case "FailWrites":
       return step.failing ? "event writes fail" : "event writes work again";
+    case "UpdateSettings":
+      return `update settings: ${Object.keys(step.patch).join(", ")}`;
     case "ResumeQueuedRuns":
       return "resumeQueuedRuns";
     case "Advance":

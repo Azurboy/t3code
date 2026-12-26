@@ -1,6 +1,7 @@
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { BotProfile } from "@t3tools/contracts/bots";
+import { ServerSettingsService } from "../../src/serverSettings.ts";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -427,6 +428,12 @@ const run = Effect.fn("Story.run")(function* (
           });
         }
         return;
+      }
+      case "UpdateSettings": {
+        yield* Context.get(runtime, ServerSettingsService)
+          .updateSettings(step.patch)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
       }
       case "ResumeQueuedRuns": {
         yield* orchestrator.resumeQueuedRuns.pipe(

@@ -301,9 +301,15 @@ export function forgetNewChatTarget(key: string): void {
 }
 
 export function setComposerBot(key: string, botSelection: BotSelection | undefined): void {
-  update(key, ({ botSelection: _existing, ...draft }) =>
-    botSelection ? { ...draft, botSelection } : draft,
-  );
+  update(key, ({ botSelection: existing, ...draft }) => {
+    if (!botSelection) return draft;
+    // Re-selecting the same profile refreshes a stale revision without losing its chat mode.
+    const next =
+      existing?.botChat && existing.botId === botSelection.botId && !botSelection.botChat
+        ? { ...botSelection, botChat: existing.botChat }
+        : botSelection;
+    return { ...draft, botSelection: next };
+  });
 }
 
 export function setComposerDraftText(key: string, text: string): void {

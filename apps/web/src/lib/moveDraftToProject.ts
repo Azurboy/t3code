@@ -33,6 +33,8 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   if (
     session === null ||
     session.promotedTo != null ||
+    session.botChat?.kind === "home" ||
+    (session.botChat !== undefined && session.botChat.environmentId !== project.environmentId) ||
     (session.environmentId !== project.environmentId &&
       pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
     (!composerDraftHasUserContent(draft) &&

@@ -219,6 +219,7 @@ interface StartThreadBootstrap {
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly botId?: string;
   readonly botRevision?: number;
+  readonly botChat?: "home" | "chat";
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -912,6 +913,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ...input.message.context,
           botId: input.botId,
           botRevision: input.botRevision,
+          ...(input.botChat === undefined ? {} : { botChat: input.botChat }),
         },
     input.message.attachments,
     attachments,

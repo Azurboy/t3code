@@ -911,11 +911,12 @@ export function createThreadOutboxDelivery(): {
     if (!serverConfig) return yield* retryDelivery;
     if (
       queuedMessage.botSelection &&
-      !serverConfig.settings.botProfiles?.some(
-        (bot) =>
-          bot.id === queuedMessage.botSelection?.botId &&
-          bot.revision === queuedMessage.botSelection.botRevision,
-      )
+      ((queuedMessage.botSelection.botChat && serverConfig.botChats !== true) ||
+        !serverConfig.settings.botProfiles?.some(
+          (bot) =>
+            bot.id === queuedMessage.botSelection?.botId &&
+            bot.revision === queuedMessage.botSelection.botRevision,
+        ))
     )
       return yield* restoreQueuedMessage(
         queuedMessage,
@@ -1152,11 +1153,12 @@ export function createThreadOutboxDelivery(): {
     if (!serverConfig) return yield* retryDelivery;
     if (
       queuedMessage.botSelection &&
-      !serverConfig.settings.botProfiles?.some(
-        (bot) =>
-          bot.id === queuedMessage.botSelection?.botId &&
-          bot.revision === queuedMessage.botSelection.botRevision,
-      )
+      ((queuedMessage.botSelection.botChat && serverConfig.botChats !== true) ||
+        !serverConfig.settings.botProfiles?.some(
+          (bot) =>
+            bot.id === queuedMessage.botSelection?.botId &&
+            bot.revision === queuedMessage.botSelection.botRevision,
+        ))
     )
       return yield* restoreQueuedMessage(
         queuedMessage,
