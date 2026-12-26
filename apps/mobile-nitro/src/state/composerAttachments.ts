@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { BOT_LIMITS, isBotAvatarImage } from "@t3tools/client-runtime/bots";
+import * as Base64 from "effect/encoding/Base64";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
@@ -648,6 +650,39 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
     startVideoLabel: mNow(msg("Record video")),
     stopVideoLabel: mNow(msg("Stop recording video")),
   };
+}
+
+/** Use the photo picker without creating or uploading a chat attachment. */
+export async function pickBotAvatarPhoto(): Promise<string | null> {
+  picker ??= new T3UIKit();
+  const prefix = "data:image/jpeg;base64,";
+  const maxImageBytes = Math.floor((BOT_LIMITS.avatarImage - prefix.length) / 4) * 3;
+  const { attachments, failedNames } = await picker.pickMedia({
+    ...pickerOptions(1),
+    maxImageBytes,
+    maxImageEdge: 96,
+    // Neither platform should keep the original bytes or metadata. An empty list allows
+    // all formats on Android, so pass a non-image type to force fresh JPEG encoding.
+    imageMimeTypes: ["application/octet-stream"],
+  });
+  try {
+    const [file] = attachments;
+    if (!file && !failedNames.length) return null;
+    if (
+      !file ||
+      file.kind !== "image" ||
+      file.mimeType !== "image/jpeg" ||
+      file.sizeBytes > maxImageBytes
+    ) {
+      throw new Error("Invalid avatar photo");
+    }
+    const bytes = new Uint8Array(await t3Platform().readCacheFileBytes(file.path));
+    const url = prefix + Base64.encode(bytes);
+    if (!isBotAvatarImage(url)) throw new Error("Invalid avatar encoding");
+    return url;
+  } finally {
+    discardAttachmentFiles(attachments);
+  }
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;

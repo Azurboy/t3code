@@ -1,6 +1,7 @@
 import { botSelectionForDraft } from "@t3tools/client-runtime/bots";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotProfile } from "@t3tools/contracts/bots";
+import { BotAvatar } from "../../components/ui/BotAvatar";
 import { Chip } from "../../components/ui/Chip";
 import { ComposerBotsSheet } from "./ComposerBotsSheet";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -1060,13 +1061,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {botSelection ? (
           <View className="mb-2 flex-row items-center gap-2 px-2">
             <Chip
+              leading={selectedBot ? <BotAvatar bot={selectedBot} size={18} /> : null}
               label={
                 selectedBot
                   ? botSelection.botChat === "home"
                     ? messages(msg`Home chat · ${{ name: selectedBot.name }}`)
                     : botSelection.botChat === "chat"
                       ? messages(msg`Bot chat · ${{ name: selectedBot.name }}`)
-                      : `${selectedBot.avatar} ${selectedBot.name}`
+                      : selectedBot.name
                   : gt`Bot`
               }
               trailingIcon="xmark"
@@ -1082,6 +1084,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : threadBot && botProfiles ? (
           <View className="mb-2 flex-row items-center px-2">
             <Chip
+              leading={activeBot ? <BotAvatar bot={activeBot} size={18} /> : null}
               label={
                 activeBot
                   ? threadBot.kind === "home"

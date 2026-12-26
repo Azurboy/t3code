@@ -5201,6 +5201,8 @@
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
+  "0605bce73f87939e": "Upload photo",
+  "4a4797f2d8f189d5": "Couldn't use this photo. Choose another image.",
   "b4635f0b59352717": "Search or paste a folder path",
   "4b4347a583a51a97": "Needs you",
   "e2409a74e480d0c1": "Blocked",

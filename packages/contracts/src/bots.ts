@@ -1,3 +1,5 @@
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -6,11 +8,30 @@ export const BOT_LIMITS = {
   profiles: 64,
   name: 48,
   avatar: 16,
+  avatarImage: 8192,
   prompt: 6000,
   skills: 24,
   skill: 96,
   memory: 3000,
 } as const;
+
+const JPEG_PREFIX = "data:image/jpeg;base64,";
+
+/** Bound the full settings payload before decoding. Avatars never fetch remote content. */
+export function isBotAvatarImage(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length > BOT_LIMITS.avatarImage ||
+    !value.startsWith(JPEG_PREFIX + "/9j/")
+  ) {
+    return false;
+  }
+  const payload = value.slice(JPEG_PREFIX.length);
+  const decoded = Base64.decode(payload);
+  if (Result.isFailure(decoded)) return false;
+  const bytes = decoded.success;
+  return bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9 && Base64.encode(bytes) === payload;
+}
 
 export const BotId = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,80}$/));
 export const BotRevision = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 }));
@@ -48,6 +69,10 @@ export const BotProfile = Schema.Struct({
     Schema.isPattern(/^[^\r\n]+$/),
   ),
   avatar: Schema.String.check(Schema.isMaxLength(BOT_LIMITS.avatar)),
+  /** Absent on legacy clients. Only an explicit null clears a stored photo. */
+  avatarImage: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.makeFilter(isBotAvatarImage))),
+  ),
   prompt: Schema.String.check(Schema.isMaxLength(BOT_LIMITS.prompt)),
   skills: Schema.Array(
     TrimmedNonEmptyString.check(

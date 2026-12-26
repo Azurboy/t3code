@@ -7,6 +7,8 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  BOT_AVATAR_EMOJIS,
+  BOT_LIMITS,
   availableBotWorkspaces,
   botDraft,
   botDraftError,
@@ -173,6 +175,27 @@ describe("Bot workspaces", () => {
 });
 
 describe("Bot profiles", () => {
+  it("keeps the selected avatar across edits and only clears a photo on explicit reset", () => {
+    expect(new Set(BOT_AVATAR_EMOJIS).size).toBe(BOT_AVATAR_EMOJIS.length);
+    for (const emoji of BOT_AVATAR_EMOJIS)
+      expect(emoji.length).toBeLessThanOrEqual(BOT_LIMITS.avatar);
+    const draft = { ...botDraft(), name: "Designer", avatar: "🎨" };
+    const avatarImage = "data:image/jpeg;base64,/9j/2Q==";
+    const profiles = decodeProfiles(
+      saveBot([], { ...draft, avatarImage }, undefined, () => "designer"),
+    );
+    const bot = profiles[0]!;
+    expect(botDraft(bot)).toMatchObject({ avatar: "🎨", avatarImage });
+    expect(botTaskPrompt(bot, "Review")).not.toContain("data:image");
+    expect(saveBot(profiles, draft, bot)[0]?.avatarImage).toBe(avatarImage);
+    const reset = saveBot(profiles, { ...draft, avatar: "🌻", avatarImage: null }, bot);
+    expect(decodeProfiles(reset)[0]).toMatchObject({
+      avatar: "🌻",
+      avatarImage: null,
+      revision: 2,
+    });
+  });
+
   it("uses the same role on another project without sending the previous project's notes", () => {
     const draft = {
       ...botTemplates("zh-CN")[2]!,

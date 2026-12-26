@@ -3,9 +3,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useMessages } from "gt-react";
+import { createElement } from "react";
 
 import { type ComposerThreadTarget, composerTargetKey } from "~/composerDraftStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { BotAvatar } from "../BotAvatar";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { cancelHeldComposerSend } from "./preparingComposerImages";
 
@@ -49,17 +51,23 @@ export function clearSelectedBot(target: ComposerThreadTarget, selection: BotSel
   appAtomRegistry.set(selections, remaining);
 }
 
+function selectedProfile(
+  selection: BotSelection,
+  environmentId: EnvironmentId,
+  profiles: readonly BotProfile[] | null | undefined,
+) {
+  if (selection.environmentId !== environmentId) return undefined;
+  return profiles?.find(
+    (bot) => bot.id === selection.botId && bot.revision === selection.botRevision,
+  );
+}
+
 export function isCurrentBot(
   selection: BotSelection,
   environmentId: EnvironmentId,
   profiles: readonly BotProfile[] | null | undefined,
 ) {
-  return (
-    selection.environmentId === environmentId &&
-    profiles?.some(
-      (bot) => bot.id === selection.botId && bot.revision === selection.botRevision,
-    ) === true
-  );
+  return selectedProfile(selection, environmentId, profiles) !== undefined;
 }
 
 export const BOT_NOT_AVAILABLE = msg(
@@ -75,11 +83,11 @@ export function useBotBanner(
   const key = composerTargetKey(target);
   const selection = useAtomValue(selections, (current) => current[key]);
   if (!selection) return null;
-  const current = isCurrentBot(selection, environmentId, profiles);
+  const current = selectedProfile(selection, environmentId, profiles);
   return {
     id: "selected-bot",
     variant: current ? "info" : "warning",
-    icon: selection.avatar,
+    icon: createElement(BotAvatar, { bot: current ?? selection }),
     title: current ? m(msg`Ask ${{ name: selection.name }} on the next message`) : selection.name,
     description: current ? undefined : m(BOT_NOT_AVAILABLE),
     dismissLabel: m(msg("Remove bot from this message")),

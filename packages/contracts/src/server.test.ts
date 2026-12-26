@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { BOT_LIMITS, BotProfile, isBotAvatarImage } from "./bots.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import type { ProviderOptionDescriptor } from "./model.ts";
@@ -919,7 +920,29 @@ describe("sparse ServerSettings wire encoding", () => {
     },
   };
 
-  it("round-trips legacy Bot settings during compact sync without advertising folder defaults", () => {
+  it("accepts only bounded, canonical base64 JPEG photos in Bot profiles", () => {
+    const prefix = "data:image/jpeg;base64,";
+    const photo = prefix + "/9j/" + "AAAA".repeat(2040) + "/9k=";
+    expect(photo).toHaveLength(BOT_LIMITS.avatarImage - 1);
+    const isAvatar = Schema.is(BotProfile.fields.avatarImage);
+    expect(isBotAvatarImage(photo)).toBe(true);
+    expect(isAvatar(photo)).toBe(true);
+    expect(isAvatar(null)).toBe(true);
+    for (const invalid of [
+      "https://example.com/photo.jpg",
+      "data:image/svg+xml;base64,PHN2Zy8+",
+      prefix + "PHN2Zy8+",
+      prefix + "/9j/AAAA",
+      prefix + "/9j/!!!!/9k=",
+      prefix + "/9j/2R==",
+      photo.replace("/9j/", "/9j/AAAA"),
+    ]) {
+      expect(isBotAvatarImage(invalid)).toBe(false);
+      expect(isAvatar(invalid)).toBe(false);
+    }
+  });
+
+  it("round-trips photos and legacy Bot settings during compact sync without advertising folder defaults", () => {
     const role = {
       id: "review",
       revision: 1,
@@ -931,7 +954,13 @@ describe("sparse ServerSettings wire encoding", () => {
     };
     const profiles = [
       role,
-      { ...role, id: "dev", name: "Dev", defaultProjectId: ProjectId.make("work") },
+      {
+        ...role,
+        id: "dev",
+        name: "Dev",
+        defaultProjectId: ProjectId.make("work"),
+        avatarImage: "data:image/jpeg;base64,/9j/4AAEQUH/2Q==",
+      },
     ];
     const result = decodeServerConfigStreamEvent({
       version: 1,
@@ -939,6 +968,7 @@ describe("sparse ServerSettings wire encoding", () => {
       config: {
         ...baseCompactConfig,
         botChats: true,
+        botAvatarImages: true,
         sparseSettings: { botProfiles: profiles },
       },
     });
@@ -946,6 +976,7 @@ describe("sparse ServerSettings wire encoding", () => {
     if (result.type === "compactSnapshot") {
       const expanded = expandCompactServerConfig(result.config);
       expect(expanded).not.toHaveProperty("botWorkspaces");
+      expect(expanded.botAvatarImages).toBe(true);
       expect(expanded.settings.botProfiles).toEqual(profiles);
     }
   });

@@ -22,10 +22,13 @@ import { useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { pickBotAvatarPhoto } from "../../state/composerAttachments.ts";
 import { setComposerBot } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
+import { BotAvatarField } from "./BotAvatarField.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection, GroupedRow } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -97,6 +100,10 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     serverEnvironment.configValueAtom(target.environmentId),
     (config) => config?.botChats === true,
   );
+  const supportsPhotos = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.botAvatarImages === true,
+  );
   const [homeId, setHomeId] = useState<string | null>(target.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const connected = useAtomValue(
@@ -113,12 +120,14 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
   const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
     target.createOnly ? { draft: botDraft() } : null,
   );
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
-  const warning =
-    problem === "duplicate"
+  const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
+  const warning = unsupportedPhoto
+    ? m(msg("This server does not support image uploads."))
+    : problem === "duplicate"
       ? m(msg("A Bot already has this name."))
       : problem === "limit"
         ? m(msg("Check the field lengths and number of skills."))
@@ -131,7 +140,17 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
   };
   const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
     setError(null);
-    setEditor((current) => current && { ...current, draft: { ...current.draft, [field]: value } });
+    setEditor(
+      (current) =>
+        current && {
+          ...current,
+          draft: {
+            ...current.draft,
+            [field]: value,
+            ...(field === "avatar" ? { avatarImage: null } : {}),
+          },
+        },
+    );
   };
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const scratchRoot = useAtomValue(
@@ -167,8 +186,20 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     setComposerBot(target.draftKey, bot ? { botId: bot.id, botRevision: bot.revision } : undefined);
     dismiss();
   };
+  const choosePhoto = async () => {
+    if (inFlight.current || !supportsPhotos) return false;
+    inFlight.current = true;
+    setBusy(true);
+    const outcome = await settlePromise(pickBotAvatarPhoto);
+    inFlight.current = false;
+    setBusy(false);
+    if (outcome._tag !== "Success") return false;
+    if (outcome.value) update("avatarImage", outcome.value);
+    return true;
+  };
   const submit = async (remove: boolean) => {
-    if (!editor || inFlight.current || !writable || saving) return;
+    if (!remove && unsupportedPhoto) return;
+    if (!editor || inFlight.current || !writable || busy) return;
     if (
       remove &&
       editing &&
@@ -183,7 +214,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session || inFlight.current)
       return;
     inFlight.current = true;
-    setSaving(true);
+    setBusy(true);
     setError(null);
     const outcome = await settlePromise(async () => {
       const next =
@@ -198,7 +229,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       );
       return result._tag === "Success" ? next : null;
     });
-    setSaving(false);
+    setBusy(false);
     inFlight.current = false;
     if (outcome._tag !== "Success" || !outcome.value) {
       setError(m(msg("Couldn't save Bots. Try again.")));
@@ -243,15 +274,24 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           ) : null}
           {fields.map((field) => (
             <GroupedSection key={field.key} title={field.label}>
-              <FieldRow
-                key={field.key === "memory" ? memoryKey : field.key}
-                disabled={saving}
-                defaultValue={editor.draft[field.key]}
-                onChange={(value) => update(field.key, value)}
-                multiline={field.key === "prompt" || field.key === "memory"}
-                verbatim
-                takesEdit={(_, value) => value.length > field.limit}
-              />
+              {field.key === "avatar" ? (
+                <BotAvatarField
+                  bot={editor.draft}
+                  disabled={busy}
+                  onChange={(value) => update("avatar", value)}
+                  onChoosePhoto={supportsPhotos ? choosePhoto : undefined}
+                />
+              ) : (
+                <FieldRow
+                  key={field.key === "memory" ? memoryKey : field.key}
+                  disabled={busy}
+                  defaultValue={editor.draft[field.key]}
+                  onChange={(value) => update(field.key, value)}
+                  multiline={field.key === "prompt" || field.key === "memory"}
+                  verbatim
+                  takesEdit={(_, value) => value.length > field.limit}
+                />
+              )}
             </GroupedSection>
           ))}
           {ruleProject ? (
@@ -259,7 +299,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
               label={m(msg`Add a rule for ${{ project: ruleProject.title }}`)}
               icon="plus"
               compact
-              disabled={saving}
+              disabled={busy}
               onPress={() => {
                 update(
                   "memory",
@@ -283,14 +323,14 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             label={target.createOnly || hasChats ? m(msg("Save")) : m(msg("Save and use"))}
             tone="primary"
             fullWidth
-            disabled={saving || problem !== null || !writable}
+            disabled={busy || problem !== null || !writable || unsupportedPhoto}
             onPress={() => void submit(false)}
           />
           <Button
             label={m(msg("Cancel"))}
             tone="text"
             fullWidth
-            disabled={saving}
+            disabled={busy}
             onPress={target.createOnly ? dismiss : () => setEditor(null)}
           />
           {editing ? (
@@ -298,7 +338,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
               label={m(msg("Delete Bot"))}
               tone="danger"
               fullWidth
-              disabled={saving || !writable}
+              disabled={busy || !writable}
               onPress={() => void submit(true)}
             />
           ) : null}
@@ -326,7 +366,8 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
                 <View key={bot.id} layout={{ flexDirection: "row", alignItems: "center" }}>
                   <View layout={{ flex: 1 }}>
                     <GroupedRow
-                      title={`${bot.avatar} ${bot.name}`}
+                      title={bot.name}
+                      leading={<BotAvatar bot={bot} size={28} />}
                       subtitle={bot.prompt}
                       subtitleLines={1}
                       selected={target.selectedId === bot.id}

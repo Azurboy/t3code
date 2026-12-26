@@ -13,6 +13,7 @@ import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 
+import { BotAvatar } from "../../components/ui/BotAvatar";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
@@ -215,6 +216,8 @@ const CommandRow = memo(function CommandRow(props: {
           provider={props.item.option.providerDriver}
           size={16}
         />
+      ) : props.item.type === "bot" ? (
+        <BotAvatar bot={props.item.bot} size={18} />
       ) : iconName ? (
         <SymbolView
           name={iconName}

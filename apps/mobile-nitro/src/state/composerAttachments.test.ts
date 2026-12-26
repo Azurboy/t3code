@@ -23,6 +23,7 @@ import {
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
+  pickBotAvatarPhoto,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -42,6 +43,9 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  pickMedia,
+  readCacheFileBytes,
+  removeCacheFiles,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -49,11 +53,14 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  pickMedia: vi.fn(),
+  readCacheFileBytes: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles };
+    return { importAttachmentFiles, pickMedia };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -67,7 +74,8 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    readCacheFileBytes,
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -112,6 +120,37 @@ function environment<Phase extends string, Config>(name: string, phase: Phase, c
   configAtoms.set(environmentId, configAtom);
   return { environmentId, phaseAtom, configAtom };
 }
+
+it("encodes an avatar separately from chat uploads and clears both cached copies", async () => {
+  const image = {
+    kind: "image",
+    mimeType: "image/jpeg",
+    path: "photo.jpg",
+    thumbnailPath: "thumbnail.jpg",
+    sizeBytes: 4,
+  };
+  pickMedia.mockResolvedValueOnce({ attachments: [image], failedNames: [] });
+  readCacheFileBytes.mockResolvedValueOnce(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer);
+  expect(await pickBotAvatarPhoto()).toBe("data:image/jpeg;base64,/9j/2Q==");
+  expect(pickMedia).toHaveBeenCalledWith(
+    expect.objectContaining({
+      selectionLimit: 1,
+      includeVideos: false,
+      maxImageEdge: 96,
+      maxImageBytes: 6126,
+    }),
+  );
+  expect(removeCacheFiles).toHaveBeenCalledWith(image.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(image.thumbnailPath);
+  expect(uploadCacheFile).not.toHaveBeenCalled();
+});
+
+it("treats cancelled and unreadable avatar picks differently", async () => {
+  pickMedia.mockResolvedValueOnce({ attachments: [], failedNames: [] });
+  expect(await pickBotAvatarPhoto()).toBeNull();
+  pickMedia.mockResolvedValueOnce({ attachments: [], failedNames: ["photo.heic"] });
+  await expect(pickBotAvatarPhoto()).rejects.toThrow("Invalid avatar photo");
+});
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {
   const serverConfig = { environment: { capabilities: {} } };

@@ -6,12 +6,16 @@ const files = new Map<
   { base64: string; deleted: boolean; text?: string; mimeType?: string }
 >();
 
+const launchImageLibraryAsync = vi.hoisted(() => vi.fn());
+vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync }));
+
 const manipulator = vi.hoisted(() => {
   const state = { sourceSize: { width: 0, height: 0 }, renderedBase64: "cmVuZGVyZWQ=" };
   const manipulate = vi.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
       release: vi.fn(),
+      crop: vi.fn(() => context),
       resize: vi.fn((next: { width: number; height: number }) => {
         size = next;
         return context;
@@ -110,7 +114,7 @@ vi.mock("expo-file-system", () => ({
     create(): void {}
   },
   FileMode: { ReadOnly: "r", WriteOnly: "w" },
-  Paths: { document: "file:///documents" },
+  Paths: { document: "file:///documents", cache: "file:///cache" },
 }));
 
 vi.mock("expo-crypto", () => ({
@@ -123,8 +127,42 @@ vi.mock("./uuid", () => ({
 }));
 
 import { convertPastedImagesToAttachments } from "./composerImages";
+import { pickBotAvatarPhoto } from "./botAvatarPhoto";
+import { isForegroundHandoffActive } from "./foreground-handoff";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
+
+describe("Bot avatar photo", () => {
+  it("crops the center and leaves only a bounded JPEG in memory", async () => {
+    const uri = "file:///cache/ImagePicker/original.jpg";
+    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false });
+    launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri }] });
+    manipulator.state.sourceSize = { width: 512, height: 384 };
+    manipulator.state.renderedBase64 = "/9j/2Q==";
+    manipulator.manipulate.mockClear();
+    expect(await pickBotAvatarPhoto()).toBe("data:image/jpeg;base64,/9j/2Q==");
+    const crop = manipulator.manipulate.mock.results[1]?.value;
+    expect(crop.crop).toHaveBeenCalledWith({ originX: 64, originY: 0, width: 384, height: 384 });
+    expect(crop.resize).toHaveBeenCalledWith({ width: 96, height: 96 });
+    expect(files.get(uri)?.deleted).toBe(true);
+    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+    expect(isForegroundHandoffActive()).toBe(false);
+  });
+
+  it("leaves the draft unchanged on cancel and never removes an external source", async () => {
+    launchImageLibraryAsync.mockResolvedValueOnce({ canceled: true });
+    expect(await pickBotAvatarPhoto()).toBeNull();
+    const uri = "file:///documents/original.jpg";
+    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false });
+    launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri }] });
+    manipulator.state.sourceSize = { width: 96, height: 96 };
+    manipulator.state.renderedBase64 = "/9j/" + "AAAA".repeat(2048) + "2Q==";
+    await expect(pickBotAvatarPhoto()).rejects.toThrow("size limit");
+    expect(files.get(uri)?.deleted).toBe(false);
+    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+    expect(isForegroundHandoffActive()).toBe(false);
+  });
+});
 
 describe("native pasted image cleanup", () => {
   beforeEach(() => {

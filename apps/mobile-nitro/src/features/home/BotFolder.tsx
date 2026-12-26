@@ -86,7 +86,7 @@ export function BotFolder(
       <ProjectFolderHeader
         scope={{
           title: bot.name,
-          botAvatar: bot.avatar,
+          botAvatar: bot,
         }}
         collapsed={!props.expanded && !picking}
         hiddenCount={0}

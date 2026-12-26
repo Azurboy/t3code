@@ -111,6 +111,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -677,8 +678,7 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
-  if (item.type === "bot")
-    return <Icon name="person.crop.circle" size={14} color={theme.iconSubtle} />;
+  if (item.type === "bot") return <BotAvatar bot={item.bot} size={18} />;
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
@@ -901,7 +901,7 @@ function MenuPopover(props: {
               ...matchBotProfiles(props.botProfiles ?? [], pathQuery).map((bot): CommandItem => ({
                 type: "bot",
                 id: `bot:${bot.id}`,
-                label: `${bot.avatar} ${bot.name}`,
+                label: bot.name,
                 description: m(msg("Bot")),
                 bot,
               })),

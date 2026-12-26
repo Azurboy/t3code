@@ -142,6 +142,7 @@ export function GroupedSection(props: {
 
 export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
+  readonly leading?: ReactNode;
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
@@ -166,13 +167,14 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
-      {props.icon === undefined ? null : (
-        <Icon
-          name={props.icon}
-          size={22}
-          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
-        />
-      )}
+      {props.leading ??
+        (props.icon === undefined ? null : (
+          <Icon
+            name={props.icon}
+            size={22}
+            color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
+          />
+        ))}
       {props.subtitle === undefined ? (
         <Text
           fontSize={size("body")}
@@ -263,13 +265,14 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
       : undefined;
   const children = (
     <>
-      {props.icon === undefined ? null : (
-        <Icon
-          name={props.icon}
-          size={22}
-          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
-        />
-      )}
+      {props.leading ??
+        (props.icon === undefined ? null : (
+          <Icon
+            name={props.icon}
+            size={22}
+            color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
+          />
+        ))}
       {props.subtitle === undefined ? (
         <Text
           fontSize={size("body")}

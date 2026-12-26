@@ -134,8 +134,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         service.updateSettings({ botProfiles: [configured], botProfilesBase: base }),
       );
       assert.equal(unversioned.operation, "bot-profiles-changed");
+      const avatarImage = "data:image/jpeg;base64,/9j/4AAEQUH/2Q==";
       const update = {
-        botProfiles: [{ ...configured, revision: 2 }],
+        botProfiles: [{ ...configured, revision: 2, avatarImage }],
         botProfilesBase: base,
       };
       yield* service.updateSettings(update);
@@ -146,17 +147,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const saved = yield* fs.readFileString(config.settingsPath);
       assert.deepEqual((yield* decodeServerSettingsJson(saved)).botProfiles, update.botProfiles);
       assert.notInclude(saved, "botProfilesBase");
+      const imageBase = [{ botId: "review", botRevision: 2 }];
+      const stripped = yield* Effect.flip(
+        service.updateSettings({
+          botProfiles: [{ ...configured, revision: 2, avatarImage: null }],
+          botProfilesBase: imageBase,
+        }),
+      );
+      assert.equal(stripped.operation, "bot-profiles-changed");
+      const echoed = yield* service.updateSettings({
+        botProfiles: [{ ...configured, revision: 2 }],
+        botProfilesBase: imageBase,
+      });
+      assert.deepEqual(echoed.botProfiles, update.botProfiles);
+      // Legacy clients can edit another field without knowing about photos.
       yield* service.updateSettings({
         botProfiles: [{ ...bot, revision: 3 }],
-        botProfilesBase: [{ botId: "review", botRevision: 2 }],
+        botProfilesBase: imageBase,
       });
       const cleared = yield* decodeServerSettingsJson(
         yield* fs.readFileString(config.settingsPath),
       );
-      assert.deepEqual(cleared.botProfiles, [{ ...bot, revision: 3 }]);
+      assert.deepEqual(cleared.botProfiles, [{ ...bot, revision: 3, avatarImage }]);
+      yield* service.updateSettings({
+        botProfiles: [{ ...bot, revision: 4, avatarImage: null }],
+        botProfilesBase: [{ botId: "review", botRevision: 3 }],
+      });
+      assert.deepEqual((yield* service.getSettings).botProfiles, [
+        { ...bot, revision: 4, avatarImage: null },
+      ]);
       yield* service.updateSettings({
         botProfiles: [],
-        botProfilesBase: [{ botId: "review", botRevision: 3 }],
+        botProfilesBase: [{ botId: "review", botRevision: 4 }],
       });
       yield* Effect.flip(service.updateSettings(update));
       assert.deepEqual((yield* service.getSettings).botProfiles, []);

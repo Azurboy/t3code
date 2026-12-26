@@ -24,6 +24,7 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { BotAvatar } from "../BotAvatar";
 import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
 import { BotEditor, useBotHostLabel } from "../BotEditor";
 import { selectBot } from "../chat/botSelection";
@@ -228,11 +229,7 @@ export function SidebarBots({
                 <SidebarFolderRow
                   data-sidebar-row={rowId}
                   label={bot.name}
-                  icon={
-                    <span aria-hidden className="w-4 shrink-0 truncate text-center">
-                      {bot.avatar}
-                    </span>
-                  }
+                  icon={<BotAvatar bot={bot} className="w-4 truncate text-center" />}
                   expanded={supportsChats ? showChats : undefined}
                   aria-label={supportsChats ? bot.name : gt`Ask ${{ name: bot.name }}`}
                   aria-description={attention > 0 ? gt`Needs attention` : undefined}

@@ -100,6 +100,7 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import type { BotProfile } from "@t3tools/contracts/bots";
+import { BotAvatar } from "../BotAvatar";
 import { BotEditor } from "../BotEditor";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -1368,7 +1369,7 @@ function BotSettingsRow() {
               <MenuItem onClick={() => setEditing("new")}>{gt`New bot`}</MenuItem>
               {bots.map((bot) => (
                 <MenuItem key={bot.id} onClick={() => setEditing(bot)}>
-                  <span aria-hidden>{bot.avatar}</span>
+                  <BotAvatar bot={bot} />
                   <bdi className="max-w-60 truncate">{bot.name}</bdi>
                 </MenuItem>
               ))}

@@ -14,6 +14,7 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { BotAvatar } from "../../components/ui/BotAvatar";
 import { Sheet } from "../../components/ui/Sheet";
 import { useServerConfigs } from "../../state/entities";
 import {
@@ -138,11 +139,7 @@ function BotFolders(
             <ThreadListFolderHeader
               pane={pane}
               title={bot.name}
-              icon={
-                <Text numberOfLines={1} className="w-5 text-center text-base">
-                  {bot.avatar}
-                </Text>
-              }
+              icon={<BotAvatar bot={bot} size={20} />}
               collapsed={!open}
               hiddenCount={rows.length}
               onToggle={() =>

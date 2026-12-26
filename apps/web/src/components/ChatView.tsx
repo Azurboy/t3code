@@ -107,6 +107,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
+import { BotAvatar } from "./BotAvatar";
 import { BotChatBar, BotDraftWorkspace, BotItems } from "./chat/BotChat";
 import { useBotBanner } from "./chat/botSelection";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -4513,8 +4514,7 @@ export default function ChatView(props: ChatViewProps) {
                           <h1 className="truncate text-center text-2xl font-normal text-foreground tracking-tight sm:text-3xl">
                             {botProfile ? (
                               <>
-                                <span aria-hidden>{botProfile.avatar}</span>{" "}
-                                <bdi>{botProfile.name}</bdi>
+                                <BotAvatar bot={botProfile} /> <bdi>{botProfile.name}</bdi>
                               </>
                             ) : null}
                           </h1>

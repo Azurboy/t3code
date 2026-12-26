@@ -1850,6 +1850,9 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await page.getByRole("button", { name: "New bot" }).click();
+  await page.getByRole("button", { name: "Avatar", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "🎨", exact: true }).click();
   await page.getByRole("button", { name: "Independent reviewer" }).click();
   await page.getByText("Skills and memory", { exact: true }).click();
   await page.getByLabelText("Skills", { exact: true }).fill("verification, data-analysis");
@@ -1868,6 +1871,7 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
         reviewer,
         {
           name: "Independent reviewer",
+          avatar: "🎨",
           skills: ["verification", "data-analysis"],
           memory: "Verify both models used the same tuning budget.",
         },
@@ -2233,7 +2237,12 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
     settings: { botProfiles: null },
     configureHost: (id, config) =>
       id === other
-        ? { ...config, botChats: true, settings: { ...config.settings, botProfiles: [] } }
+        ? {
+            ...config,
+            botChats: true,
+            botAvatarImages: true,
+            settings: { ...config.settings, botProfiles: [] },
+          }
         : config,
   });
   const edits: Array<{ host: EnvironmentId; patch: ServerSettingsPatch }> = [];
@@ -2259,10 +2268,39 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
   expect(page.getByRole("button", { name: "New bot" }).elements()).toHaveLength(1);
   await remote.getByRole("button", { name: "New bot" }).click();
   await expect.element(page.getByRole("dialog").getByText(/other\.test/)).toBeVisible();
+  const avatar = page.getByRole("button", { name: "Avatar", exact: true });
+  await avatar.click();
+  await expect.element(page.getByRole("button", { name: "Upload photo" })).toBeVisible();
+  const input = document.querySelector<HTMLInputElement>(
+    'input[type="file"][accept*="image/jpeg"]',
+  )!;
+  await userEvent.upload(input, new File(["invalid"], "broken.png", { type: "image/png" }));
+  await expect.element(page.getByText(/Choose a JPG, PNG/)).toBeVisible();
+  const canvas = document.createElement("canvas");
+  canvas.width = 480;
+  canvas.height = 240;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "red";
+  context.fillRect(120, 0, 240, 240);
+  const png = await new Promise<Blob>((resolve) =>
+    canvas.toBlob((blob) => resolve(blob!), "image/png"),
+  );
+  await userEvent.upload(input, new File([png], "portrait.png", { type: "image/png" }));
+  await vi.waitFor(() => expect(avatar.element().querySelector("img")?.naturalWidth).toBe(96));
+  const preview = avatar.element().querySelector("img")!;
+  expect(preview.src).toMatch(/^data:image\/jpeg;base64,/);
+  expect(preview.src.length).toBeLessThanOrEqual(8192);
+  context.drawImage(preview, 0, 0);
+  expect(context.getImageData(1, 1, 1, 1).data[0]).toBeGreaterThan(240);
+  preview.dispatchEvent(new Event("error"));
+  await expect.element(avatar).toHaveTextContent("🤖");
   await page.getByLabelText("Name", { exact: true }).fill("Designer");
   await page.getByRole("button", { name: "Create bot" }).click();
   await vi.waitFor(() => expect(edits).toHaveLength(1));
-  expect(edits[0]).toMatchObject({ host: other, patch: { botProfiles: [{ name: "Designer" }] } });
+  expect(edits[0]).toMatchObject({
+    host: other,
+    patch: { botProfiles: [{ name: "Designer", avatarImage: preview.src }] },
+  });
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Unsent local prompt");
   expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);

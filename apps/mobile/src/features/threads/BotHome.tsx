@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { BotAvatar } from "../../components/ui/BotAvatar";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { useProjects } from "../../state/entities";
@@ -112,7 +113,7 @@ export function BotHome(props: {
         ) : null}
       </View>
       <View className="items-center gap-1">
-        <Text className="text-3xl">{bot.avatar}</Text>
+        <BotAvatar bot={bot} size={36} />
         <Text className="text-xl font-t3-medium" numberOfLines={1}>
           {bot.name}
         </Text>

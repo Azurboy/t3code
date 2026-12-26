@@ -24,6 +24,8 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
+import type { BotProfile } from "@t3tools/contracts/bots";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -423,7 +425,7 @@ export function ThreadGroupHeader(props: {
 }
 
 export function ProjectFolderHeader(props: {
-  readonly scope: HomeProjectScope | { readonly title: string; readonly botAvatar: string };
+  readonly scope: HomeProjectScope | { readonly title: string; readonly botAvatar: BotProfile };
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
@@ -459,9 +461,7 @@ export function ProjectFolderHeader(props: {
         }}
       >
         {"botAvatar" in scope ? (
-          <Text fontSize={17} numberOfLines={1} layout={{ width: 20 }}>
-            {scope.botAvatar}
-          </Text>
+          <BotAvatar bot={scope.botAvatar} size={20} />
         ) : (
           <ProjectFavicon
             environmentId={scope.representative.environmentId}

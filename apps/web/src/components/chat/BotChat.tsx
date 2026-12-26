@@ -27,6 +27,7 @@ import { type BotChatDraft, type DraftId, useComposerDraftStore } from "~/compos
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useEnvironmentScope } from "~/state/session";
+import { BotAvatar } from "../BotAvatar";
 import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
 import { toastManager } from "../ui/toast";
 import { cn } from "~/lib/utils";
@@ -125,7 +126,7 @@ export function BotDraftWorkspace({
       <h1 className="max-w-full truncate text-center text-2xl font-normal tracking-tight sm:text-3xl">
         {profile ? (
           <>
-            <span aria-hidden>{profile.avatar}</span> <bdi>{profile.name}</bdi>
+            <BotAvatar bot={profile} /> <bdi>{profile.name}</bdi>
           </>
         ) : (
           gt`Bot unavailable`
@@ -179,9 +180,7 @@ export function BotChatBar({
     <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 pb-1.5 text-sm sm:px-5">
       {profile ? (
         <>
-          <span aria-hidden className="max-w-6 shrink-0 truncate">
-            {profile.avatar}
-          </span>
+          <BotAvatar bot={profile} className="max-w-6 truncate" />
           <bdi className="truncate font-medium">{profile.name}</bdi>
         </>
       ) : (

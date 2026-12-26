@@ -293,6 +293,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+import { BotAvatar } from "./BotAvatar";
 import { selectBot } from "./chat/botSelection";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
@@ -1643,7 +1644,7 @@ function OpenCommandPaletteDialog(props: {
             kind: "action" as const,
             value: "bot:" + bot.id,
             title: bot.name,
-            icon: <span className="truncate">{bot.avatar}</span>,
+            icon: <BotAvatar bot={bot} className="truncate" />,
             searchTerms: [bot.name],
             run: async () => {
               selectBot(botTarget, currentProjectEnvironmentId, bot);

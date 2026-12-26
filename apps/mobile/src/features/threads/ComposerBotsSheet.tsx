@@ -1,6 +1,7 @@
 import { useProjects } from "../../state/entities";
 import { BotHome } from "./BotHome";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { pickBotAvatarPhoto } from "../../lib/botAvatarPhoto";
 import { uuidv4 } from "../../lib/uuid";
 import {
   botMemoryPrefix,
@@ -21,6 +22,8 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { BotAvatar } from "../../components/ui/BotAvatar";
+import { BotAvatarField } from "./BotAvatarField";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
@@ -50,6 +53,10 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.botChats === true,
   );
+  const supportsPhotos = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.botAvatarImages === true,
+  );
   const [homeId, setHomeId] = useState<string | null>(props.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const writable = useAtomValue(
@@ -63,12 +70,15 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
   const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
     props.createOnly ? { draft: botDraft() } : null,
   );
-  const [saving, setSaving] = useState(false);
+  const [operation, setOperation] = useState<"save" | "photo" | null>(null);
+  const busy = operation !== null;
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
-  const warning =
-    problem === "duplicate"
+  const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
+  const warning = unsupportedPhoto
+    ? m(msg("This server does not support image uploads."))
+    : problem === "duplicate"
       ? m(msg("A Bot already has this name."))
       : problem === "limit"
         ? m(msg("Check the field lengths and number of skills."))
@@ -81,7 +91,17 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
   };
   const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
     setError(null);
-    setEditor((current) => current && { ...current, draft: { ...current.draft, [field]: value } });
+    setEditor(
+      (current) =>
+        current && {
+          ...current,
+          draft: {
+            ...current.draft,
+            [field]: value,
+            ...(field === "avatar" ? { avatarImage: null } : {}),
+          },
+        },
+    );
   };
   const projects = useProjects();
   const scratchRoot = useAtomValue(
@@ -106,10 +126,22 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
     { key: "memory", label: m(msg("Memory across projects")), limit: BOT_LIMITS.memory },
   ] as const;
   const inFlight = useRef(false);
-  const submit = async (remove: boolean) => {
-    if (!editor || inFlight.current || !writable || saving) return;
+  const choosePhoto = async () => {
+    if (inFlight.current || !supportsPhotos) return false;
     inFlight.current = true;
-    setSaving(true);
+    setOperation("photo");
+    const outcome = await settlePromise(pickBotAvatarPhoto);
+    inFlight.current = false;
+    setOperation(null);
+    if (outcome._tag !== "Success") return false;
+    if (outcome.value) update("avatarImage", outcome.value);
+    return true;
+  };
+  const submit = async (remove: boolean) => {
+    if (!remove && unsupportedPhoto) return;
+    if (!editor || inFlight.current || !writable || busy) return;
+    inFlight.current = true;
+    setOperation("save");
     setError(null);
     const outcome = await settlePromise(async () => {
       const next =
@@ -122,7 +154,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
       });
       return result._tag === "Success" ? next : null;
     });
-    setSaving(false);
+    setOperation(null);
     inFlight.current = false;
     if (outcome._tag !== "Success" || !outcome.value) {
       setError(m(msg("Couldn't save Bots. Try again.")));
@@ -155,7 +187,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
     <Sheet
       title={editor ? (editing ? m(msg("Edit Bot")) : m(msg("New Bot"))) : m(msg("Bots"))}
       onClose={props.onClose}
-      dismissDisabled={saving}
+      dismissDisabled={busy}
     >
       <ScrollView
         key={editor ? "edit" : (homeBot?.id ?? "list")}
@@ -172,19 +204,28 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
             {fields.map((field) => (
               <View key={field.key} className="gap-1.5">
                 <Text className="font-t3-medium text-sm text-foreground-muted">{field.label}</Text>
-                <TextInput
-                  accessibilityLabel={field.label}
-                  editable={!saving}
-                  value={editor.draft[field.key]}
-                  onChangeText={(value) => update(field.key, value)}
-                  multiline={field.key === "prompt" || field.key === "memory"}
-                  maxLength={field.limit}
-                  className={
-                    field.key === "prompt" || field.key === "memory" ? "min-h-24" : undefined
-                  }
-                  autoCorrect={false}
-                  autoCapitalize="none"
-                />
+                {field.key === "avatar" ? (
+                  <BotAvatarField
+                    bot={editor.draft}
+                    disabled={busy}
+                    onChange={(value) => update("avatar", value)}
+                    onChoosePhoto={supportsPhotos ? choosePhoto : undefined}
+                  />
+                ) : (
+                  <TextInput
+                    accessibilityLabel={field.label}
+                    editable={!busy}
+                    value={editor.draft[field.key]}
+                    onChangeText={(value) => update(field.key, value)}
+                    multiline={field.key === "prompt" || field.key === "memory"}
+                    maxLength={field.limit}
+                    className={
+                      field.key === "prompt" || field.key === "memory" ? "min-h-24" : undefined
+                    }
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                  />
+                )}
               </View>
             ))}
             {ruleProject ? (
@@ -192,7 +233,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
                 <Chip
                   label={m(msg`Add a rule for ${{ project: ruleProject.title }}`)}
                   icon="plus"
-                  disabled={saving}
+                  disabled={busy}
                   onPress={() => {
                     update(
                       "memory",
@@ -216,15 +257,15 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
               label={hasChats ? m(msg("Save")) : m(msg("Save and use"))}
               tone="primary"
               fullWidth
-              loading={saving}
-              disabled={problem !== null || !writable}
+              loading={operation === "save"}
+              disabled={problem !== null || !writable || unsupportedPhoto || busy}
               onPress={() => void submit(false)}
             />
             <Button
               label={m(msg("Cancel"))}
               tone="text"
               fullWidth
-              disabled={saving}
+              disabled={busy}
               onPress={props.createOnly ? props.onClose : () => setEditor(null)}
             />
             {editing ? (
@@ -232,7 +273,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
                 label={m(msg("Delete Bot"))}
                 tone="danger"
                 fullWidth
-                disabled={saving || !writable}
+                disabled={busy || !writable}
                 onPress={() =>
                   Dialog.confirm({
                     title: m(msg`Delete ${{ name: editing.name }}?`),
@@ -271,9 +312,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
                     props.onClose();
                   }}
                 >
-                  <Text className="max-w-12 text-2xl" numberOfLines={1}>
-                    {bot.avatar}
-                  </Text>
+                  <BotAvatar bot={bot} size={28} />
                   <View className="min-w-0 flex-1 gap-1">
                     <Text className="font-t3-medium text-base" numberOfLines={1}>
                       {bot.name}

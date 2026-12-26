@@ -26,6 +26,7 @@ import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
+import { BotAvatar } from "../BotAvatar";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -404,7 +405,7 @@ function BotAttribution({
     <p className="me-1 flex max-w-full items-center gap-1 text-xs text-muted-foreground">
       {bot ? (
         <>
-          <span aria-hidden>{bot.avatar}</span>
+          <BotAvatar bot={bot} />
           <bdi className="truncate">@{bot.name}</bdi>
         </>
       ) : (

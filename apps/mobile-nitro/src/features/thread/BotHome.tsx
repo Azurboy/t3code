@@ -18,6 +18,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -129,7 +130,7 @@ export function BotHome(props: {
         ) : null}
       </View>
       <View layout={{ alignItems: "center", gap: 4 }}>
-        <Text fontSize={30}>{bot.avatar}</Text>
+        <BotAvatar bot={bot} size={36} />
         <Text fontSize={20} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
           {bot.name}
         </Text>

@@ -682,7 +682,7 @@ export function useComposerCommandMenu({
           id: `bot:${bot.id}`,
           type: "bot" as const,
           bot,
-          label: `${bot.avatar} ${bot.name}`,
+          label: bot.name,
           description: messages(msg("Bot")),
         })),
         ...threadItems,

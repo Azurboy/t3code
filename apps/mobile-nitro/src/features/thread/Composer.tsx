@@ -175,6 +175,7 @@ import {
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -464,6 +465,7 @@ function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
 
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
+  readonly leading?: React.ReactNode;
   readonly icon: string;
   readonly text: string;
   readonly detail?: string;
@@ -483,7 +485,7 @@ function ComposerNotice(props: {
         paddingRight: props.onDismiss ? 4 : 16,
       }}
     >
-      <Icon name={props.icon} size={12} color={color} />
+      {props.leading ?? <Icon name={props.icon} size={12} color={color} />}
       <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
         <Text fontSize={12} color={color}>
           {props.text}
@@ -1996,13 +1998,14 @@ export const Composer = memo(function Composer(props: {
       {botSelection ? (
         <ComposerNotice
           icon="person.crop.circle"
+          leading={selectedBot ? <BotAvatar bot={selectedBot} size={18} /> : null}
           text={
             selectedBot
               ? botSelection.botChat === "home"
                 ? m(msg`Home chat · ${{ name: selectedBot.name }}`)
                 : botSelection.botChat === "chat"
                   ? m(msg`Bot chat · ${{ name: selectedBot.name }}`)
-                  : `${selectedBot.avatar} ${selectedBot.name}`
+                  : selectedBot.name
               : m(msg("Bot changed or unavailable. Select it again or remove it."))
           }
           {...(selectedBot ? {} : { tone: "danger" as const })}
@@ -2011,6 +2014,7 @@ export const Composer = memo(function Composer(props: {
       ) : threadBot && botProfiles ? (
         <ComposerNotice
           icon="person.crop.circle"
+          leading={activeBot ? <BotAvatar bot={activeBot} size={18} /> : null}
           text={
             activeBot
               ? threadBot.kind === "home"

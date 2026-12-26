@@ -22,6 +22,8 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "~/hooks/us
 import { environmentCatalog } from "~/connection/catalog";
 import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
 import { useEnvironmentScope } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
+import { BotAvatarPicker } from "./BotAvatarPicker";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -75,6 +77,11 @@ export function BotEditor({
   const update = useUpdateEnvironmentSettings(environmentId);
   const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [draft, setDraft] = useState(() => botDraft(bot));
+  const canUpload = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.botAvatarImages === true,
+  );
+  const [loadingPhoto, setLoadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -97,7 +104,7 @@ export function BotEditor({
               ? gt`This bot has changed. Close and reopen it to see the latest version.`
               : null;
   const save = () => {
-    if (saving || !canEdit || !profiles) return;
+    if (saving || loadingPhoto || !canEdit || !profiles) return;
     if (error && !(deleting && bot && error !== "conflict")) {
       setSubmitted(true);
       if (error === "name" || error === "duplicate") nameInput.current?.focus();
@@ -160,12 +167,13 @@ export function BotEditor({
                     <Label htmlFor={id + "-avatar"}>
                       <T>Avatar</T>
                     </Label>
-                    <Input
+                    <BotAvatarPicker
                       id={id + "-avatar"}
-                      value={draft.avatar}
-                      placeholder={DEFAULT_BOT_AVATAR}
-                      maxLength={BOT_LIMITS.avatar}
-                      onChange={(event) => setDraft({ ...draft, avatar: event.target.value })}
+                      value={draft}
+                      canUpload={canUpload}
+                      disabled={saving || loadingPhoto}
+                      onChange={(avatar) => setDraft((current) => ({ ...current, ...avatar }))}
+                      onBusyChange={setLoadingPhoto}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -193,8 +201,16 @@ export function BotEditor({
                         key={template.name}
                         size="xs-pill"
                         variant="outline"
+                        disabled={saving || loadingPhoto}
                         onClick={() => {
-                          setDraft(template);
+                          setDraft({
+                            ...template,
+                            avatar:
+                              draft.avatar && draft.avatar !== DEFAULT_BOT_AVATAR
+                                ? draft.avatar
+                                : template.avatar,
+                            ...(draft.avatarImage ? { avatarImage: draft.avatarImage } : {}),
+                          });
                           nameInput.current?.select();
                         }}
                       >
@@ -293,7 +309,7 @@ export function BotEditor({
               <div className="me-auto">
                 <Button
                   variant="ghost-destructive"
-                  disabled={saving}
+                  disabled={saving || loadingPhoto}
                   onClick={() => setDeleting(true)}
                 >
                   <Trash2Icon aria-hidden />
@@ -311,7 +327,7 @@ export function BotEditor({
             <Button
               type="submit"
               variant={deleting ? "destructive" : "default"}
-              disabled={saving || !canEdit || !profiles || error === "conflict"}
+              disabled={saving || loadingPhoto || !canEdit || !profiles || error === "conflict"}
             >
               {saving
                 ? gt`Saving…`

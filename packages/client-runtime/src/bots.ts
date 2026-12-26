@@ -1,5 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { BOT_LIMITS, type BotProfile, type BotSelection } from "@t3tools/contracts/bots";
+import {
+  BOT_LIMITS,
+  type BotProfile,
+  type BotSelection,
+  isBotAvatarImage,
+} from "@t3tools/contracts/bots";
 import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/orca/botSearch";
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
 import { isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
@@ -8,8 +13,58 @@ import type { WorkspaceEnvironment } from "./state/workspace.ts";
 import type { EnvironmentProject } from "./state/models.ts";
 import { findProjectByPath, isScratchProject } from "./state/projects.ts";
 
-export { BOT_LIMITS };
+export { BOT_LIMITS, isBotAvatarImage };
 export const DEFAULT_BOT_AVATAR = "🤖";
+export const BOT_AVATAR_EMOJIS = [
+  "🤖",
+  "🧠",
+  "🧑‍💻",
+  "🎨",
+  "🔬",
+  "🛠️",
+  "🔎",
+  "✍️",
+  "💻",
+  "📱",
+  "🌐",
+  "⚙️",
+  "📊",
+  "📈",
+  "🧮",
+  "🗂️",
+  "📚",
+  "📝",
+  "🧪",
+  "🧬",
+  "🩺",
+  "🎧",
+  "🎙️",
+  "🎬",
+  "💡",
+  "🧩",
+  "🧭",
+  "🎯",
+  "🚀",
+  "✨",
+  "🔥",
+  "⚡",
+  "🐱",
+  "🐶",
+  "🦊",
+  "🐼",
+  "🐧",
+  "🦉",
+  "🐳",
+  "🐙",
+  "🌱",
+  "🌿",
+  "🌻",
+  "🍊",
+  "🍓",
+  "☕",
+  "🌙",
+  "🪐",
+] as const;
 
 // A new conversation follows its host’s profile until Send. Keep one-off @ selections
 // pinned, and never drop a missing selection: the composer must block it instead.
@@ -136,6 +191,7 @@ export function resolveBotFolderPath(input: {
 export interface BotDraft {
   name: string;
   avatar: string;
+  avatarImage?: string | null;
   prompt: string;
   skills: string;
   memory: string;
@@ -145,6 +201,7 @@ export function botDraft(bot?: BotProfile): BotDraft {
   return {
     name: bot?.name ?? "",
     avatar: bot?.avatar ?? DEFAULT_BOT_AVATAR,
+    ...(bot?.avatarImage ? { avatarImage: bot.avatarImage } : {}),
     prompt: bot?.prompt ?? "",
     skills: bot?.skills.join(", ") ?? "",
     memory: bot?.memory ?? "",
@@ -221,6 +278,7 @@ export function botDraftError(
   return (!existing && profiles.length >= BOT_LIMITS.profiles) ||
     name.length > BOT_LIMITS.name ||
     draft.avatar.trim().length > BOT_LIMITS.avatar ||
+    (draft.avatarImage != null && !isBotAvatarImage(draft.avatarImage)) ||
     draft.prompt.trim().length > BOT_LIMITS.prompt ||
     draft.memory.trim().length > BOT_LIMITS.memory ||
     skills.length > BOT_LIMITS.skills ||
@@ -242,11 +300,13 @@ export function saveBot(
 ): readonly BotProfile[] {
   const error = botDraftError(profiles, draft, existing);
   if (error) throw new Error(error);
+  const avatarImage = draft.avatarImage === undefined ? existing?.avatarImage : draft.avatarImage;
   const bot: BotProfile = {
     id: existing?.id ?? createId(),
     revision: (existing?.revision ?? 0) + 1,
     name: draft.name.trim(),
     avatar: draft.avatar.trim() || DEFAULT_BOT_AVATAR,
+    ...(avatarImage || existing?.avatarImage ? { avatarImage: avatarImage ?? null } : {}),
     prompt: draft.prompt.trim(),
     memory: draft.memory.trim(),
     skills: skillNames(draft.skills),

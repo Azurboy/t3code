@@ -475,6 +475,7 @@ function checkBotProfiles(
           bot.defaultProjectId === before.defaultProjectId &&
           bot.name === before.name &&
           bot.avatar === before.avatar &&
+          (bot.avatarImage === undefined || bot.avatarImage === before.avatarImage) &&
           bot.prompt === before.prompt &&
           bot.memory === before.memory &&
           bot.skills.length === before.skills.length &&
@@ -484,6 +485,24 @@ function checkBotProfiles(
   )
     return Effect.void;
   return Effect.fail(new ServerSettingsError({ settingsPath, operation: "bot-profiles-changed" }));
+}
+
+// Older clients replace the entire list without echoing photo fields. Match by id,
+// since a single save can also reorder, insert or delete Bots. Explicit null clears.
+function applySettingsPatch(current: ServerSettings, patch: ServerSettingsPatch): ServerSettings {
+  if (!patch.botProfiles || !current.botProfiles?.length) {
+    return applyServerSettingsPatch(current, patch);
+  }
+  const images = new Map(current.botProfiles.map(({ id, avatarImage }) => [id, avatarImage]));
+  return applyServerSettingsPatch(current, {
+    ...patch,
+    botProfiles: patch.botProfiles.map((bot) => {
+      const avatarImage = images.get(bot.id);
+      return bot.avatarImage === undefined && avatarImage !== undefined
+        ? { ...bot, avatarImage }
+        : bot;
+    }),
+  });
 }
 
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
@@ -533,7 +552,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings(
         (currentSettings) =>
           checkBotProfiles(currentSettings, patch, "test settings").pipe(
-            Effect.map(() => applyServerSettingsPatch(currentSettings, patch)),
+            Effect.map(() => applySettingsPatch(currentSettings, patch)),
           ),
         guard,
       ),
@@ -542,7 +561,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.gen(function* () {
           yield* checkBotProfiles(currentSettings, patch, "test settings");
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
+          const patched = applySettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -2060,7 +2079,7 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
+            Effect.as(applySettingsPatch(current, patch)),
           ),
         guard,
       ),
@@ -2069,7 +2088,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
+          const patched = applySettingsPatch(current, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
