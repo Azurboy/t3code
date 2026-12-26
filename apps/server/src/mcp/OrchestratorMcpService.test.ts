@@ -2985,7 +2985,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         memory: "Private context",
         skills: ["review"],
       };
-      const request = { task: "Check the diff.", botId: bot.id, botRevision: bot.revision };
+      const owner = { ...bot, id: "author", name: "Author", revision: 2, skills: [] };
+      const parent = parentProjection([]);
+      const thread = { ...parent.thread, bot: { id: owner.id, kind: "chat" as const } };
       const task = makeSubagent({
         id: taskId,
         threadId: parentThreadId,
@@ -2999,12 +3001,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const capabilities = yield* service.capabilities(scope);
         assert.deepEqual(capabilities.bots, [
+          { id: owner.id, name: owner.name, revision: owner.revision },
           { id: bot.id, name: bot.name, revision: bot.revision },
         ]);
+        const reviewer = capabilities.bots?.find((entry) => entry.name === "Reviewer");
+        assert.isDefined(reviewer);
+        const request = {
+          task: "Check the diff.",
+          botId: reviewer.id,
+          botRevision: reviewer.revision,
+        };
         for (const invalid of [
           { ...request, botRevision: 1 },
           { ...request, botId: "removed" },
           { ...request, role: "implementation" as const },
+          { ...request, target: { projectId: ProjectId.make("project:other") } },
           { ...request, target: { environmentId: EnvironmentId.make("another-computer") } },
         ]) {
           const refusal = yield* service.delegateTask(scope, invalid).pipe(Effect.flip);
@@ -3015,12 +3026,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepInclude(commands[0], {
           ...request,
           type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          parentThreadId,
+          parentRunId,
+          completionWake: "always",
           title: "@Reviewer · Check the diff.",
         });
+        assert.notProperty(commands[0], "workspaceStrategy");
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
-            settings: { botProfiles: [bot] },
+            settings: { botProfiles: [owner, bot] },
             providers: [
               providerSnapshot({
                 instanceId: codexInstanceId,
@@ -3037,7 +3054,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 getThreadRecords: (threadId) =>
                   Effect.succeed(
                     threadId === parentThreadId
-                      ? parentProjection(commands.length ? [task] : [])
+                      ? { ...parent, thread, subagents: commands.length ? [task] : [] }
                       : childProjection,
                   ),
                 dispatch: (command) =>

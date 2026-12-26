@@ -12,12 +12,12 @@ import {
   botDraftError,
   botMemoryPrefix,
   botProfilesPatch,
+  botProjectLabels,
   botTemplates,
   matchBotProfiles,
   matchBotWorkspaces,
   removeBot,
   resolveBotFolderPath,
-  resolveBotWorkspace,
   saveBot,
 } from "./bots.ts";
 
@@ -41,7 +41,6 @@ describe("Bot workspaces", () => {
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
   const other = { ...project, id: ProjectId.make("other"), workspaceRoot: "/work/other" };
-  const saved = { environmentId, defaultProjectId: project.id, currentProjectId: other.id };
 
   it("disambiguates like-named projects by path, excluding scratch, archives and other hosts", () => {
     const lab = { ...project, title: "科研审查", workspaceRoot: "/Users/Résumé/lab" };
@@ -57,44 +56,22 @@ describe("Bot workspaces", () => {
       "/scratch",
     );
     expect(choices).toHaveLength(2);
+    expect(botProjectLabels(choices).get(lab.id)).toBe(lab.workspaceRoot);
+    expect(botProjectLabels([lab]).get(lab.id)).toBe(lab.title);
     expect(matchBotWorkspaces(choices, "审查")).toEqual(choices);
     expect(matchBotWorkspaces(choices, "科研 resume")).toEqual([lab]);
     expect(matchBotWorkspaces(choices, "/work/other")).toHaveLength(1);
   });
 
-  it("saves only the host project ID, preserves it on edit and can return to the current folder", () => {
-    const first = saveBot([], { ...botDraft(), name: "Reviewer", defaultProjectId: project.id });
-    const stored = applyServerSettingsPatch(
-      DEFAULT_SERVER_SETTINGS,
-      decodePatch(botProfilesPatch([], first)),
-    );
-    const [bot] = stored.botProfiles!;
-    expect(bot?.defaultProjectId).toBe(project.id);
-    expect(JSON.stringify(bot)).not.toContain(project.workspaceRoot);
-    const next = saveBot(first, { ...botDraft(bot), name: "Reviewer 2" }, bot);
-    expect(next[0]?.defaultProjectId).toBe(project.id);
-    const cleared = saveBot(next, { ...botDraft(next[0]), defaultProjectId: null }, next[0]);
-    expect(decodeProfiles(cleared)[0]).not.toHaveProperty("defaultProjectId");
-    expect(botDraft(cleared[0]).defaultProjectId).toBeNull();
-    expect(resolveBotWorkspace({ ...saved, projects: [other, project] }).project).toBe(project);
-    expect(
-      resolveBotWorkspace({ ...saved, projects: [project, other], defaultProjectId: null }).project,
-    ).toBe(other);
-  });
-
-  it("never substitutes a different project or host for a missing, scratch or archived default", () => {
-    for (const projects of [
-      [other],
-      [other, { ...project, environmentId: remote }],
-      [other, { ...project, isScratch: true }],
-      [other, { ...project, archivedAt: project.updatedAt }],
-    ]) {
-      expect(resolveBotWorkspace({ ...saved, projects })).toEqual({ project: null, missing: true });
-    }
-    expect(resolveBotWorkspace({ environmentId, projects: [] })).toEqual({
-      project: null,
-      missing: false,
-    });
+  it("edits a legacy role without carrying its old folder into new chats", () => {
+    const role = saveBot([], { ...botDraft(), name: "Designer", prompt: "Check contrast" })[0]!;
+    const [legacy] = decodeProfiles([{ ...role, defaultProjectId: project.id }]);
+    const addition = saveBot([legacy!], { ...botDraft(), name: "Editor" });
+    expect(addition[0]?.defaultProjectId).toBe(project.id);
+    const draft = botDraft(legacy);
+    const [updated] = saveBot([legacy!], { ...draft, name: "Designer 2" }, legacy);
+    expect(updated).toEqual({ ...role, revision: 2, name: "Designer 2" });
+    expect(draft).not.toHaveProperty("defaultProjectId");
   });
 
   it("resolves existing folders by host and normalized path before adding, including Windows", () => {

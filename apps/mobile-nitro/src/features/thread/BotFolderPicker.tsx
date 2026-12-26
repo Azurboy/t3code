@@ -34,14 +34,11 @@ import { FieldRow } from "../settings/controls.tsx";
 
 export function BotFolderPicker(props: {
   readonly environmentId: EnvironmentId;
-  readonly mode: "default" | "once";
-  readonly value: ProjectId | null;
-  readonly missing?: boolean;
   readonly disabled: boolean;
-  readonly onChoose: (id: ProjectId | null) => void;
+  readonly onChoose: (id: ProjectId) => void;
   readonly onBusy: (pending: boolean) => void;
 }) {
-  const { environmentId, mode, value, onChoose, onBusy } = props;
+  const { environmentId, onChoose, onBusy } = props;
   const m = useMessages();
   const scratchRoot = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -57,21 +54,7 @@ export function BotFolderPicker(props: {
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
-  const choices = availableBotWorkspaces(projects, environmentId, scratchRoot);
-  const current = choices.find((p) => p.id === value);
-  const missing = props.missing || (value !== null && !current && mode === "default");
-  const title =
-    mode === "default" ? m(msg("Default working folder")) : m(msg("Folder for this chat"));
-  const fallback =
-    mode === "default" ? m(msg("Follow current project")) : m(msg("Choose a folder"));
-  const label = missing
-    ? m(msg("Folder unavailable"))
-    : (current?.title ?? (value && mode === "once" ? m(msg("No project")) : fallback));
-  const help =
-    mode === "default"
-      ? m(msg("Only for new chats. Home stays separate and @ uses the current thread’s folder."))
-      : null;
-  const path = current?.workspaceRoot;
+  const choices = expanded ? availableBotWorkspaces(projects, environmentId, scratchRoot) : [];
   const filtered = matchBotWorkspaces(choices, query);
   const add = canAdd && isHostPath(query.trim());
   const searchLabel = canAdd ? m(msg("Search or paste a folder path")) : m(msg("Search projects"));
@@ -79,10 +62,6 @@ export function BotFolderPicker(props: {
     setExpanded(!expanded);
     setQuery("");
     setError(null);
-  };
-  const choose = (id: ProjectId | null) => {
-    onChoose(id);
-    toggle();
   };
   const addFolder = async () => {
     if (
@@ -92,7 +71,7 @@ export function BotFolderPicker(props: {
     )
       return;
     const result = resolveBotFolderPath({ environmentId, projects, path: query, scratchRoot });
-    if (result.kind === "existing") return choose(result.projectId);
+    if (result.kind === "existing") return onChoose(result.projectId);
     if (result.kind !== "add") {
       setError(m(msg("Project unavailable")));
       return;
@@ -130,42 +109,34 @@ export function BotFolderPicker(props: {
       );
       return;
     }
-    choose(project.id);
+    onChoose(project.id);
   };
   const search = (text: string) => {
     setQuery(text);
     setError(null);
   };
-  const row = (project: EnvironmentProject | null) => (
+  const row = (project: EnvironmentProject) => (
     <GroupedRow
-      key={project?.id ?? "current"}
-      icon={value === (project?.id ?? null) ? "checkmark" : "folder"}
-      title={project?.title ?? fallback}
-      {...(project ? { subtitle: project.workspaceRoot } : {})}
+      key={project.id}
+      icon="folder"
+      title={project.title}
+      subtitle={project.workspaceRoot}
       subtitleLines={0}
       disabled={props.disabled}
-      onPress={() => choose(project?.id ?? null)}
+      onPress={() => onChoose(project.id)}
     />
   );
   return (
     <View layout={{ gap: 8 }}>
-      <GroupedSection
-        title={title}
-        problem={error ?? undefined}
-        {...(help ? { footer: help } : {})}
-      >
-        <GroupedRow
-          icon="folder"
-          title={label}
-          {...(path ? { subtitle: path } : {})}
-          subtitleLines={0}
-          chevron
-          disabled={props.disabled}
-          onPress={toggle}
-        />
-      </GroupedSection>
+      <Button
+        label={m(msg("New chat"))}
+        icon={expanded ? "chevron.up" : "plus"}
+        fullWidth
+        disabled={props.disabled}
+        onPress={toggle}
+      />
       {expanded ? (
-        <GroupedSection separated>
+        <GroupedSection title={m(msg("Choose a project"))} problem={error ?? undefined} separated>
           <FieldRow
             defaultValue=""
             placeholder={searchLabel}
@@ -181,7 +152,6 @@ export function BotFolderPicker(props: {
               onPress={() => void addFolder()}
             />
           ) : null}
-          {mode === "default" && !query.trim() ? row(null) : null}
           {filtered.map(row)}
           {!filtered.length && !add ? (
             <GroupedRow title={m(msg("No projects available"))} disabled />

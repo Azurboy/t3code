@@ -1,12 +1,11 @@
 import { useProjects } from "../../state/entities";
-import { BotFolderPicker } from "./BotFolderPicker";
 import { BotHome } from "./BotHome";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import {
   botMemoryPrefix,
   botDraft,
-  resolveBotWorkspace,
+  availableBotWorkspaces,
   botDraftError,
   botProfilesPatch,
   botTemplates,
@@ -18,7 +17,7 @@ import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useLocale, useMessages } from "gt-react-native";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -46,10 +45,6 @@ export function ComposerBotsSheet(props: {
   const hasChats = useAtomValue(
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.botChats === true,
-  );
-  const hasWorkspaces = useAtomValue(
-    serverEnvironment.configValueAtom(props.environmentId),
-    (config) => config?.botWorkspaces === true,
   );
   const [homeId, setHomeId] = useState<string | null>(props.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
@@ -83,14 +78,16 @@ export function ComposerBotsSheet(props: {
     setEditor((current) => current && { ...current, draft: { ...current.draft, [field]: value } });
   };
   const projects = useProjects();
-  const { project: ruleProject, missing } = resolveBotWorkspace({
-    environmentId: props.environmentId,
-    projects,
-    defaultProjectId: hasWorkspaces ? editor?.draft.defaultProjectId : null,
-    currentProjectId: props.projectId,
-  });
-  const missingFolder = hasWorkspaces && missing;
-  const ruleProjectId = ruleProject?.id;
+  const scratchRoot = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
+  const ruleProject =
+    props.projectId && editor
+      ? availableBotWorkspaces(projects, props.environmentId, scratchRoot).find(
+          (project) => project.id === props.projectId,
+        )
+      : null;
   const fields = [
     { key: "name", label: m(msg("Name")), limit: BOT_LIMITS.name },
     { key: "avatar", label: m(msg("Avatar")), limit: BOT_LIMITS.avatar },
@@ -104,7 +101,7 @@ export function ComposerBotsSheet(props: {
   ] as const;
   const inFlight = useRef(false);
   const submit = async (remove: boolean) => {
-    if (!editor || inFlight.current || !writable || saving || (!remove && missingFolder)) return;
+    if (!editor || inFlight.current || !writable || saving) return;
     inFlight.current = true;
     setSaving(true);
     setError(null);
@@ -133,7 +130,7 @@ export function ComposerBotsSheet(props: {
       const saved = next.find((bot) =>
         editing ? bot.id === editing.id : !profiles.some((prev) => prev.id === bot.id),
       );
-      if (saved && hasWorkspaces) {
+      if (saved && hasChats) {
         if (props.selectedId === saved.id) props.onPick(saved);
         setHomeId(saved.id);
         setEditor(null);
@@ -159,55 +156,36 @@ export function ComposerBotsSheet(props: {
         {editor ? (
           <>
             {fields.map((field) => (
-              <Fragment key={field.key}>
-                <View className="gap-1.5">
-                  <Text className="font-t3-medium text-sm text-foreground-muted">
-                    {field.label}
-                  </Text>
-                  <TextInput
-                    accessibilityLabel={field.label}
-                    editable={!saving}
-                    value={editor.draft[field.key]}
-                    onChangeText={(value) => update(field.key, value)}
-                    multiline={field.key === "prompt" || field.key === "memory"}
-                    maxLength={field.limit}
-                    className={
-                      field.key === "prompt" || field.key === "memory" ? "min-h-24" : undefined
-                    }
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                  />
-                </View>
-                {field.key === "avatar" && hasWorkspaces ? (
-                  <BotFolderPicker
-                    mode="default"
-                    environmentId={props.environmentId}
-                    value={editor.draft.defaultProjectId}
-                    disabled={saving}
-                    onBusy={setSaving}
-                    onChoose={(id) => update("defaultProjectId", id)}
-                  />
-                ) : null}
-              </Fragment>
+              <View key={field.key} className="gap-1.5">
+                <Text className="font-t3-medium text-sm text-foreground-muted">{field.label}</Text>
+                <TextInput
+                  accessibilityLabel={field.label}
+                  editable={!saving}
+                  value={editor.draft[field.key]}
+                  onChangeText={(value) => update(field.key, value)}
+                  multiline={field.key === "prompt" || field.key === "memory"}
+                  maxLength={field.limit}
+                  className={
+                    field.key === "prompt" || field.key === "memory" ? "min-h-24" : undefined
+                  }
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                />
+              </View>
             ))}
-            {ruleProjectId ? (
+            {ruleProject ? (
               <View className="flex-row">
                 <Chip
-                  label={
-                    ruleProject
-                      ? m(msg`Add a rule for ${{ project: ruleProject.title }}`)
-                      : m(msg("Add a rule for this project"))
-                  }
+                  label={m(msg`Add a rule for ${{ project: ruleProject.title }}`)}
                   icon="plus"
                   disabled={saving}
                   onPress={() => {
-                    if (ruleProjectId)
-                      update(
-                        "memory",
-                        editor.draft.memory +
-                          (editor.draft.memory ? "\n" : "") +
-                          botMemoryPrefix(ruleProjectId),
-                      );
+                    update(
+                      "memory",
+                      editor.draft.memory +
+                        (editor.draft.memory ? "\n" : "") +
+                        botMemoryPrefix(ruleProject.id),
+                    );
                   }}
                 />
               </View>
@@ -221,11 +199,11 @@ export function ComposerBotsSheet(props: {
               </Text>
             ) : null}
             <Button
-              label={hasWorkspaces ? m(msg("Save")) : m(msg("Save and use"))}
+              label={hasChats ? m(msg("Save")) : m(msg("Save and use"))}
               tone="primary"
               fullWidth
               loading={saving}
-              disabled={problem !== null || missingFolder || !writable}
+              disabled={problem !== null || !writable}
               onPress={() => void submit(false)}
             />
             <Button
@@ -258,7 +236,6 @@ export function ComposerBotsSheet(props: {
         ) : homeBot ? (
           <BotHome
             environmentId={props.environmentId}
-            projectId={props.projectId}
             bot={homeBot}
             onBack={() => setHomeId(null)}
             {...(writable ? { onEdit: () => openEditor(botDraft(homeBot), homeBot) } : {})}

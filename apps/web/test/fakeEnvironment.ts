@@ -249,6 +249,7 @@ export interface FakeThread {
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
   readonly id: ThreadId;
+  readonly projectId?: ProjectId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
@@ -301,7 +302,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -630,7 +631,6 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly botChats?: boolean;
-    readonly botWorkspaces?: boolean;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
@@ -645,7 +645,6 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     ...(options?.botChats ? { botChats: true } : {}),
-    ...(options?.botWorkspaces ? { botWorkspaces: true } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
   dispatched = [];

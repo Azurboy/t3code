@@ -371,7 +371,6 @@ it.live.each([
         prompt: "Read only",
         skills: [],
         memory: "",
-        defaultProjectId: projectId,
       };
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,

@@ -41,7 +41,7 @@ import {
 export function useBotWorkspaces(environmentId: EnvironmentId) {
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const projects = useProjects();
-  const enabled = config?.botChats === true && config.botWorkspaces === true;
+  const enabled = config?.botChats === true;
   return {
     enabled,
     projects: enabled
@@ -56,14 +56,12 @@ export function BotWorkspacePicker({
   projects,
   selectedId,
   onSelect,
-  onClear,
   children,
 }: {
   environmentId: EnvironmentId;
   projects: readonly EnvironmentProject[];
   selectedId?: ProjectId | null | undefined;
   onSelect: (project: EnvironmentProject) => void;
-  onClear?: () => void;
   children: ReactElement;
 }) {
   const gt = useGT();
@@ -123,37 +121,21 @@ export function BotWorkspacePicker({
               </p>
             ) : null}
           </ComboboxList>
-          {canAdd || onClear ? (
+          {canAdd ? (
             <div className="shrink-0 border-t p-1">
-              {canAdd ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setOpen(false);
-                    setBrowse(true);
-                  }}
-                >
-                  <FolderPlusIcon aria-hidden />
-                  <T>Add folder</T>
-                </Button>
-              ) : null}
-              {onClear ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setOpen(false);
-                    onClear();
-                  }}
-                >
-                  <T>Follow current project</T>
-                </Button>
-              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => {
+                  setOpen(false);
+                  setBrowse(true);
+                }}
+              >
+                <FolderPlusIcon aria-hidden />
+                <T>Add folder</T>
+              </Button>
             </div>
           ) : null}
         </ComboboxPopup>

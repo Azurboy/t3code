@@ -312,7 +312,13 @@ export function createNewThreadHandler(router: AnyRouter) {
         .then(() => ({ draftId, threadId }));
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread &&
+      // Grouped checkouts can share a logical key. An explicit Bot project choice must
+      // never inherit the other checkout's draft, branch or permission mode.
+      (!botChat ||
+        (reusableStoredDraftThread.environmentId === projectRef.environmentId &&
+          reusableStoredDraftThread.projectId === projectRef.projectId)) &&
+      !hasContent(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget

@@ -41,7 +41,7 @@ export const OptionalBotFields = {
 export const BotProfile = Schema.Struct({
   id: BotId,
   revision: BotRevision,
-  /** A host-local starting point for new project chats. Existing threads keep their workspace. */
+  /** @deprecated Kept only to round-trip untouched profiles to older hosts. Chats select their own project. */
   defaultProjectId: Schema.optionalKey(ProjectId),
   name: TrimmedNonEmptyString.check(
     Schema.isMaxLength(BOT_LIMITS.name),

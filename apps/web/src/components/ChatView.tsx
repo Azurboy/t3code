@@ -4518,7 +4518,7 @@ export default function ChatView(props: ChatViewProps) {
                           </h1>
                         ) : draftId &&
                           draftThread?.botChat?.kind === "chat" &&
-                          serverConfig?.botWorkspaces === true ? (
+                          serverConfig?.botChats === true ? (
                           <BotDraftWorkspace
                             draftId={draftId}
                             bot={draftThread.botChat}

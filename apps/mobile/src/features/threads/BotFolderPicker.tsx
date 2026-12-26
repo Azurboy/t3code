@@ -29,14 +29,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 export function BotFolderPicker(props: {
   readonly environmentId: EnvironmentId;
-  readonly mode: "default" | "once";
-  readonly value: ProjectId | null;
-  readonly missing?: boolean;
   readonly disabled: boolean;
-  readonly onChoose: (id: ProjectId | null) => void;
+  readonly onChoose: (id: ProjectId) => void;
   readonly onBusy: (pending: boolean) => void;
 }) {
-  const { environmentId, mode, value, onChoose, onBusy } = props;
+  const { environmentId, onChoose, onBusy } = props;
   const m = useMessages();
   const scratchRoot = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -54,21 +51,7 @@ export function BotFolderPicker(props: {
   const pending = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A dismissed picker must not apply a late response to a different Bot.
   useEffect(() => () => pending.current?.abort(), []);
-  const choices = availableBotWorkspaces(projects, environmentId, scratchRoot);
-  const current = choices.find((p) => p.id === value);
-  const missing = props.missing || (value !== null && !current && mode === "default");
-  const title =
-    mode === "default" ? m(msg("Default working folder")) : m(msg("Folder for this chat"));
-  const fallback =
-    mode === "default" ? m(msg("Follow current project")) : m(msg("Choose a folder"));
-  const label = missing
-    ? m(msg("Folder unavailable"))
-    : (current?.title ?? (value && mode === "once" ? m(msg("No project")) : fallback));
-  const help =
-    mode === "default"
-      ? m(msg("Only for new chats. Home stays separate and @ uses the current thread’s folder."))
-      : null;
-  const path = current?.workspaceRoot;
+  const choices = expanded ? availableBotWorkspaces(projects, environmentId, scratchRoot) : [];
   const filtered = matchBotWorkspaces(choices, query);
   const add = canAdd && isHostPath(query.trim());
   const searchLabel = canAdd ? m(msg("Search or paste a folder path")) : m(msg("Search projects"));
@@ -76,10 +59,6 @@ export function BotFolderPicker(props: {
     setExpanded(!expanded);
     setQuery("");
     setError(null);
-  };
-  const choose = (id: ProjectId | null) => {
-    onChoose(id);
-    toggle();
   };
   const addFolder = async () => {
     if (
@@ -89,7 +68,7 @@ export function BotFolderPicker(props: {
     )
       return;
     const result = resolveBotFolderPath({ environmentId, projects, path: query, scratchRoot });
-    if (result.kind === "existing") return choose(result.projectId);
+    if (result.kind === "existing") return onChoose(result.projectId);
     if (result.kind !== "add") {
       setError(m(msg("Project unavailable")));
       return;
@@ -122,63 +101,42 @@ export function BotFolderPicker(props: {
       );
       return;
     }
-    choose(project.id);
+    onChoose(project.id);
   };
   const search = (text: string) => {
     setQuery(text);
     setError(null);
   };
-  const row = (project: EnvironmentProject | null) => {
-    const selected = value === (project?.id ?? null);
-    return (
-      <Pressable
-        key={project?.id ?? "current"}
-        accessibilityRole="button"
-        accessibilityState={{ selected, disabled: props.disabled }}
-        className="min-h-12 flex-row items-center gap-2 px-3 py-2 active:opacity-60"
-        disabled={props.disabled}
-        onPress={() => choose(project?.id ?? null)}
-      >
-        <View className="flex-1 gap-0.5">
-          <Text className="text-base font-t3-medium" numberOfLines={1}>
-            {project?.title ?? fallback}
-          </Text>
-          {project ? (
-            <Text className="text-sm text-foreground-muted">{project.workspaceRoot}</Text>
-          ) : null}
-        </View>
-        {selected ? (
-          <SymbolView name="checkmark" size={15} tintColorClassName="text-foreground" />
-        ) : null}
-      </Pressable>
-    );
-  };
+  const row = (project: EnvironmentProject) => (
+    <Pressable
+      key={project.id}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled }}
+      className="min-h-12 flex-row items-center gap-2 px-3 py-2 active:opacity-60"
+      disabled={props.disabled}
+      onPress={() => onChoose(project.id)}
+    >
+      <SymbolView name="folder" size={18} tintColorClassName="text-foreground-muted" />
+      <View className="flex-1 gap-0.5">
+        <Text className="text-base font-t3-medium" numberOfLines={1}>
+          {project.title}
+        </Text>
+        <Text className="text-sm text-foreground-muted">{project.workspaceRoot}</Text>
+      </View>
+    </Pressable>
+  );
   return (
     <View className="gap-2">
-      <Text className="text-sm font-t3-medium text-foreground-muted">{title}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded, disabled: props.disabled }}
-        className="min-h-12 flex-row items-center gap-3 rounded-xl bg-subtle px-3 py-2 active:opacity-60"
+      <Button
+        label={m(msg("New chat"))}
+        icon={expanded ? "chevron.up" : "plus"}
+        fullWidth
         disabled={props.disabled}
         onPress={toggle}
-      >
-        <SymbolView name="folder" size={18} tintColorClassName="text-foreground-muted" />
-        <View className="flex-1 gap-0.5">
-          <Text className={missing ? "text-danger-foreground" : "text-base font-t3-medium"}>
-            {label}
-          </Text>
-          {path ? <Text className="text-sm text-foreground-muted">{path}</Text> : null}
-        </View>
-        <SymbolView
-          name={expanded ? "chevron.up" : "chevron.down"}
-          size={13}
-          tintColorClassName="text-foreground-muted"
-        />
-      </Pressable>
-      {help ? <Text className="text-sm text-foreground-muted">{help}</Text> : null}
+      />
       {expanded ? (
         <View className="gap-1">
+          <Text className="text-sm text-foreground-muted">{m(msg("Choose a project"))}</Text>
           <TextInput
             value={query}
             onChangeText={search}
@@ -202,7 +160,6 @@ export function BotFolderPicker(props: {
               {error}
             </Text>
           ) : null}
-          {mode === "default" && !query.trim() ? row(null) : null}
           {filtered.map(row)}
           {!filtered.length && !add ? (
             <Text className="text-sm text-foreground-muted">{m(msg("No projects available"))}</Text>

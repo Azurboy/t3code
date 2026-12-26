@@ -168,6 +168,7 @@ export const Thread = {
     threadId: ThreadId,
     options: {
       readonly title?: string;
+      readonly projectId?: ProjectId;
       readonly modelSelection?: ModelSelection;
       readonly runtimeMode?: RuntimeMode;
       readonly interactionMode?: ProviderInteractionMode;
@@ -191,7 +192,7 @@ export const Thread = {
         type: "thread.create",
         commandId: ctx.nextCommandId("create"),
         threadId: tid,
-        projectId: ctx.defaultProjectId,
+        projectId: options.projectId ?? ctx.defaultProjectId,
         title: options.title ?? tid,
         modelSelection: options.modelSelection ?? ctx.defaultModel,
         runtimeMode: options.runtimeMode ?? "full-access",

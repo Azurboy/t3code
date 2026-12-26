@@ -26,16 +26,20 @@ A Bot is a reusable role on one computer. Use **Bots → +** in the sidebar, or 
 
 The first message creates a Home or project chat. Future turns in that chat use the current profile. You can ask another Bot for one task with `@` and then continue with the original Bot. Deleting a profile leaves the conversation readable. A server with only the original Bot feature supports single tasks until you update it.
 
-### Choose a working folder
+### Use one Bot in several projects
 
-Open **Edit bot → Default working folder** to choose an existing project on the Bot’s computer. Select **Add folder** to register an existing directory as a T3 project. On mobile, paste the path on the connected computer. Adding a project takes effect immediately, even if you cancel the Bot edit.
+Choose the pencil beside a Bot or **New chat** in its chat bar, then select a project on that computer. On mobile, open the Bot and tap **New chat**. The project belongs to the thread. You can have a Designer working on a recording app and a website at the same time. Expand the Designer in the sidebar to reopen either chat by its title and project.
 
-Save the Bot and use **New chat** to start in that project. To work somewhere else just once, choose another folder when starting the chat. Check the path and checkout before sending. T3 can create a separate Git worktree if that option is selected.
+- Use **Add folder** to register an existing directory as a T3 project. On mobile, paste the path on the connected computer. This adds the project immediately.
+- On desktop and web you can change a draft's project before sending its first message. Check the path and checkout. If you choose a separate Git worktree, T3 runs the thread in that checkout.
+- After sending, open a new chat to work somewhere else. If the chosen project is unavailable, restore it or pick another one. Home keeps its separate workspace.
+- To add a project rule, open a thread in that project and edit the Bot. An old profile's default folder no longer selects a destination.
 
-- **Follow current project** clears the saved default. If you start from Home with no project selected, choose a folder for the new chat.
-- Changing the default leaves existing conversations where they are. Home keeps its own workspace, and `@` uses the calling thread’s workspace.
-- If the saved project is removed or archived, choose another folder or restore the project. T3 will not silently use a different folder.
-- A working folder sets the starting location. File access still follows the [permission mode](./permission-modes.md).
+### Ask another Bot for advice
+
+In a personal designer’s chat, you can ask it to consult a company designer by name and then make its own recommendation. With T3 orchestration tools available, the first Bot can delegate a question to the other Bot on the same computer and in the current project. To send a specific question yourself, select the other Bot with `@` in an existing conversation.
+
+The consultant gets its own instructions and notes for the calling project. Other project histories do not come along. Put reusable design principles in the Bot’s instructions and keep project details in project rules. The starting folder and memory filter do not restrict file access. Check the [permission mode](./permission-modes.md) before sharing a workspace.
 
 ### Delegate one task
 

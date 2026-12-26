@@ -1802,6 +1802,16 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
+const homeReviewer = {
+  id: "reviewer",
+  revision: 3,
+  avatar: "🔎",
+  name: "Reviewer",
+  prompt: "Check the evidence.",
+  skills: ["verification"],
+  memory: "Shared rule",
+};
+
 it("bot choices are explicit, scoped to one send and don't copy the profile into chat", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1240, 820);
@@ -1813,23 +1823,20 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
-  const thread = threadWithHistory("bot-mention", 1);
+  const writer = { ...homeReviewer, id: "writer", name: "Writer" };
+  const thread = {
+    ...threadWithHistory("bot-mention", 1),
+    bot: { id: writer.id, kind: "chat" as const },
+  };
   const save = vi.fn(({ patch }: { patch: ServerSettingsPatch }) =>
     Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] }),
   );
   using _settings = answerRpc(WS_METHODS.serverUpdateSettings, save);
-  const reviewer = {
-    id: "review-id",
-    revision: 3,
-    avatar: "🔎",
-    name: "Reviewer",
-    prompt: "Check the evidence.",
-    skills: ["verification"],
-    memory: "Shared rule",
-  };
+  const reviewer = { ...homeReviewer, id: "review-id" };
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    settings: { botProfiles: [reviewer] },
+    botChats: true,
+    settings: { botProfiles: [writer, reviewer] },
   });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -1848,6 +1855,7 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
   await vi.waitFor(() =>
     expect(save.mock.calls[0]?.[0].patch).toMatchObject({
       botProfiles: [
+        writer,
         reviewer,
         {
           name: "Independent reviewer",
@@ -1855,7 +1863,10 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
           memory: "Verify both models used the same tuning budget.",
         },
       ],
-      botProfilesBase: [{ botId: reviewer.id, botRevision: reviewer.revision }],
+      botProfilesBase: [
+        { botId: writer.id, botRevision: writer.revision },
+        { botId: reviewer.id, botRevision: reviewer.revision },
+      ],
     }),
   );
   await page.getByRole("button", { name: "Ask Reviewer", exact: true }).click();
@@ -1872,6 +1883,7 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
+        threadId: thread.id,
         text: "Review this",
         context: expect.objectContaining({ botId: reviewer.id, botRevision: reviewer.revision }),
       }),
@@ -1885,20 +1897,10 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
     const followUp = dispatchedCommands().find(
       (command) => command.type === "message.dispatch" && command.text === "Ordinary follow-up",
     );
-    expect(followUp).toBeDefined();
+    expect(followUp).toMatchObject({ threadId: thread.id });
     expect(followUp).not.toHaveProperty("context.botId");
   });
 });
-
-const homeReviewer = {
-  id: "reviewer",
-  revision: 3,
-  avatar: "🔎",
-  name: "Reviewer",
-  prompt: "Check the evidence.",
-  skills: ["verification"],
-  memory: "Shared rule",
-};
 
 it("bot home opens the existing chat and navigates its items without mixing bots", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -1962,7 +1964,7 @@ it("bot home opens the existing chat and navigates its items without mixing bots
     .element(page.getByRole("button", { name: "Open Writer’s home chat" }))
     .toBeDisabled();
   await expect
-    .element(page.getByRole("button", { name: "Start a chat with Writer in render" }))
+    .element(page.getByLabelText("Start a chat with Writer", { exact: true }))
     .toBeEnabled();
   await homeButton.click();
   await vi.waitFor(() =>
@@ -2018,9 +2020,8 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
     ],
     scratchWorkspaceRoot: "/workspace/bot-scratch",
     botChats: true,
-    botWorkspaces: true,
     acceptCommands: true,
-    settings: { botProfiles: [{ ...homeReviewer, defaultProjectId: projectId }] },
+    settings: { botProfiles: [homeReviewer] },
   });
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -2067,8 +2068,9 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await insertText("Keep this in Home");
-  const newChat = page.getByRole("button", { name: "Start a chat with Reviewer in experiments" });
-  await page.getByText(/New chat ·/).click();
+  const newChat = page.getByLabelText("Start a chat with Reviewer", { exact: true });
+  await page.getByLabelText("Choose a working folder for a new chat").click();
+  await page.getByRole("option", { name: /experiments/ }).click();
   await expect.element(page.getByText("/workspace/experiments", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Chat", { exact: true }).first()).toBeVisible();
 
@@ -2078,6 +2080,7 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   await expect.element(editor).toHaveTextContent("Keep this in Home");
   await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
   await newChat.click();
+  await page.getByRole("option", { name: /experiments/ }).click();
   await expect.element(page.getByText("Chat", { exact: true }).first()).toBeVisible();
 
   await userEvent.click(editor);
@@ -2094,7 +2097,7 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   launch.release();
 });
 
-it("bot workspace picker uses a host folder, keeps it across templates and clears it explicitly", async () => {
+it("bot chat registers an existing host folder without changing the role", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1240, 820);
   await using _viewport = {
@@ -2105,7 +2108,7 @@ it("bot workspace picker uses a host folder, keeps it across templates and clear
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
-  const thread = threadWithHistory("bot-folder-editor", 1);
+  const thread = threadWithHistory("bot-folder-add", 1);
   const createProject = vi.fn(createFakeProject);
   using _add = answerRpc(WS_METHODS.projectsMutate, createProject);
   const save = vi.fn(({ patch }: { patch: ServerSettingsPatch }) =>
@@ -2126,13 +2129,10 @@ it("bot workspace picker uses a host folder, keeps it across templates and clear
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     botChats: true,
-    botWorkspaces: true,
-    settings: { botProfiles: [{ ...homeReviewer, defaultProjectId: PROJECT_ID }] },
+    settings: { botProfiles: [homeReviewer] },
   });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await page.getByRole("button", { name: "New bot" }).click();
-  const workspace = page.getByLabelText("Default working folder", { exact: true });
-  await workspace.click();
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByLabelText("Start a chat with Reviewer", { exact: true }).click();
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
   const browser = page.getByRole("dialog", { name: "Add folder" });
   await browser.getByLabelText("Folder path").fill("/workspace/");
@@ -2146,54 +2146,39 @@ it("bot workspace picker uses a host folder, keeps it across templates and clear
     workspaceRoot: "/workspace/datasets",
     createWorkspaceRootIfMissing: false,
   });
-  expect(save).not.toHaveBeenCalled();
-  await page.getByRole("button", { name: "Independent reviewer" }).click();
   await expect.element(page.getByText("/workspace/datasets", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Create bot" }).click();
-  await vi.waitFor(() =>
-    expect(save.mock.calls[0]?.[0].patch.botProfiles?.[1]?.defaultProjectId).toBe(
-      registration.projectId,
-    ),
-  );
-  await page.getByRole("button", { name: "Edit Reviewer", exact: true }).click();
-  await workspace.click();
-  await page.getByRole("button", { name: "Follow current project", exact: true }).click();
-  await expect.element(page.getByText("Follow current project", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Save changes", exact: true }).click();
-  await vi.waitFor(() => expect(save.mock.calls).toHaveLength(2));
-  expect(save.mock.calls[1]?.[0].patch.botProfiles?.[0]).not.toHaveProperty("defaultProjectId");
+  const draftId = DraftId.make(app.router.state.location.pathname.slice("/draft/".length));
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+    projectId: registration.projectId,
+    botChat: { id: homeReviewer.id, kind: "chat", environmentId: ENVIRONMENT_ID },
+  });
+  expect(save).not.toHaveBeenCalled();
 });
 
-it("bot workspace chooses a saved project or an explicit override without borrowing another draft", async () => {
+it("bot chats with the same name keep their own project when switching threads or starting a draft", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1240, 820);
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
-  const thread = threadWithHistory("bot-folder-draft", 1);
-  const folderId = ProjectId.make("bot-experiment");
-  const overrideId = ProjectId.make("bot-override");
-  using _environment = installFakeEnvironment([thread], {
+  const designer = { ...homeReviewer, id: "designer", name: "Designer" };
+  const clip = { id: ProjectId.make("clip"), title: "Clip" };
+  const lab = { id: ProjectId.make("audio-lab"), title: "Audio Lab" };
+  const chat = (projectId: ProjectId) => ({
+    ...threadWithHistory(`chat-${projectId}`, 1),
+    projectId,
+    title: "Home layout",
+    status: "running" as const,
+    bot: { id: designer.id, kind: "chat" as const },
+  });
+  const clipChat = chat(clip.id);
+  const labChat = chat(lab.id);
+  using _environment = installFakeEnvironment([clipChat, labChat], {
     acceptCommands: true,
     botChats: true,
-    botWorkspaces: true,
-    extraProjects: [
-      { id: folderId, title: "research" },
-      { id: overrideId, title: "lab" },
-      { id: ProjectId.make("scratch-temp"), title: "scratch-temp" },
-    ],
+    extraProjects: [clip, lab, { id: ProjectId.make("scratch-temp"), title: "scratch-temp" }],
     scratchWorkspaceRoot: "/workspace/scratch-temp",
-    settings: {
-      botProfiles: [
-        { ...homeReviewer, defaultProjectId: folderId },
-        {
-          ...homeReviewer,
-          name: "Missing",
-          id: "missing",
-          defaultProjectId: ProjectId.make("project-gone"),
-        },
-      ],
-    },
+    settings: { botProfiles: [designer] },
   });
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -2220,34 +2205,36 @@ it("bot workspace chooses a saved project or an explicit override without borrow
       exists: false,
     }),
   );
-  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const threadPath = `/${ENVIRONMENT_ID}/${clipChat.id}`;
   await using app = await openApp(threadPath);
-  await page.getByLabelText(/Folder unavailable.*Missing/).click();
-  await expect.element(page.getByRole("option", { name: /research/ })).toBeVisible();
+  await expect.element(page.getByText(`Answer 0 for ${clipChat.id}.`)).toBeVisible();
+  const chats = page.getByRole("group", { name: "Chats with Designer" });
+  await chats.getByRole("button", { name: /Audio Lab/ }).click();
+  await expect.element(page.getByText(`Answer 0 for ${labChat.id}.`)).toBeVisible();
+  await chats.getByRole("button", { name: /Clip/ }).click();
+  await expect.element(page.getByText(`Answer 0 for ${clipChat.id}.`)).toBeVisible();
+  await page.getByLabelText("Start a chat with Designer", { exact: true }).click();
+  await expect.element(page.getByRole("option", { name: /Audio Lab/ })).toBeVisible();
   await expect.element(page.getByRole("option", { name: /scratch-temp/ })).not.toBeInTheDocument();
   expect(app.router.state.location.pathname).toBe(threadPath);
-  await userEvent.keyboard("{Escape}");
-  await page.getByRole("button", { name: "Start a chat with Reviewer in research" }).click();
-  await expect.element(page.getByText("/workspace/research", { exact: true })).toBeVisible();
+  await page.getByRole("option", { name: /Clip/ }).click();
+  await expect.element(page.getByText("/workspace/Clip", { exact: true })).toBeVisible();
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
-  await insertText("Review these measurements");
+  await insertText("Review this layout");
   await page.getByLabelText("Change working folder for this chat").click();
-  await page.getByRole("option", { name: /lab/ }).click();
-  await expect.element(page.getByText("/workspace/lab", { exact: true })).toBeVisible();
-  await expect.element(editor).toHaveTextContent("Review these measurements");
+  await page.getByRole("option", { name: /Audio Lab/ }).click();
+  await expect.element(page.getByText("/workspace/Audio Lab", { exact: true })).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Review this layout");
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]).toMatchObject({
-    projectId: overrideId,
+    projectId: lab.id,
     initialMessage: {
-      text: "Review these measurements",
-      context: { botId: homeReviewer.id, botChat: "chat" },
+      text: "Review this layout",
+      context: { botId: designer.id, botChat: "chat" },
     },
   });
-  await expect
-    .element(page.getByRole("button", { name: "Start a chat with Reviewer in research" }))
-    .toBeInTheDocument();
   launch.release();
 });

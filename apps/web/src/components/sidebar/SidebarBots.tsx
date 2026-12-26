@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveBotWorkspace } from "@t3tools/client-runtime/bots";
+import { botProjectLabels } from "@t3tools/client-runtime/bots";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -10,6 +10,7 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/envir
 import { T, useGT } from "gt-react";
 import {
   AtSignIcon,
+  ChevronRightIcon,
   MessagesSquareIcon,
   PlusIcon,
   Settings2Icon,
@@ -34,6 +35,7 @@ import { BotEditor } from "../BotEditor";
 import { selectBot } from "../chat/botSelection";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 
 export function SidebarBots({
@@ -60,11 +62,11 @@ export function SidebarBots({
     serverEnvironment.settingsValueAtom(environmentId),
     (settings) => settings?.botProfiles,
   );
-  const supportsChats = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.botChats === true,
-  );
   const workspaces = useBotWorkspaces(environmentId);
+  const supportsChats = workspaces.enabled;
+  const projectNames = botProjectLabels(workspaces.projects);
+  const ruleProjectName = target && project ? projectNames.get(project.projectId) : undefined;
+  const [expandedChats, setExpandedChats] = useState<Record<string, boolean>>({});
   const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftBot = typeof target === "string" ? drafts[target]?.botChat : undefined;
   const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -196,20 +198,11 @@ export function SidebarBots({
               }
             };
             const visible = showAll === bot.id ? chats : chats.slice(0, 5);
-            const { project: folder, missing } = resolveBotWorkspace({
-              environmentId,
-              projects: workspaces.projects,
-              defaultProjectId: workspaces.enabled ? bot.defaultProjectId : null,
-              currentProjectId: project?.projectId,
-            });
-            const chooseFolder = workspaces.enabled && !folder;
-            const destination = folder ? scopeProjectRef(environmentId, folder.id) : undefined;
-            const label = folder?.title ?? project?.name;
-            const startLabel = missing
-              ? gt`Folder unavailable. Choose another folder for ${{ name: bot.name }}.`
-              : chooseFolder || !label
-                ? gt`Start a chat with ${{ name: bot.name }}`
-                : gt`Start a chat with ${{ name: bot.name }} in ${{ project: label }}`;
+            // Keep a chat opened through Items or project history visible even when older.
+            const active = chats.find((chat) => chat.id === currentThreadId);
+            if (active && !visible.includes(active)) visible.push(active);
+            const showChats = expandedChats[bot.id] ?? selected;
+            const startLabel = gt`Start a chat with ${{ name: bot.name }}`;
             const startButton = (
               <Button
                 variant="ghost-muted"
@@ -217,9 +210,7 @@ export function SidebarBots({
                 title={startLabel}
                 aria-label={startLabel}
                 disabled={opening}
-                {...(chooseFolder
-                  ? {}
-                  : { onClick: () => start(bot, supportsChats ? "chat" : "once", destination) })}
+                {...(!supportsChats ? { onClick: () => start(bot, "once") } : {})}
               >
                 <SquarePenIcon aria-hidden />
               </Button>
@@ -232,9 +223,27 @@ export function SidebarBots({
                     activeHome && "bg-sidebar-row-active text-sidebar-foreground",
                   )}
                 >
+                  {chats.length > 0 ? (
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={gt`Chats with ${{ name: bot.name }}`}
+                      aria-expanded={showChats}
+                      onClick={() =>
+                        setExpandedChats((current) => ({ ...current, [bot.id]: !showChats }))
+                      }
+                    >
+                      <ChevronRightIcon
+                        aria-hidden
+                        className={cn("size-3.5 rtl:-scale-x-100", showChats && "rotate-90")}
+                      />
+                    </Button>
+                  ) : (
+                    <span className="size-5 shrink-0" />
+                  )}
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
                     aria-label={
                       supportsChats
                         ? gt`Open ${{ name: bot.name }}’s home chat`
@@ -281,23 +290,6 @@ export function SidebarBots({
                         <AtSignIcon aria-hidden />
                       </Button>
                     ) : null}
-                    {workspaces.enabled && canAsk ? (
-                      chooseFolder ? (
-                        <BotWorkspacePicker
-                          environmentId={environmentId}
-                          projects={workspaces.projects}
-                          onSelect={(selected) =>
-                            start(bot, "chat", scopeProjectRef(environmentId, selected.id))
-                          }
-                        >
-                          {startButton}
-                        </BotWorkspacePicker>
-                      ) : (
-                        startButton
-                      )
-                    ) : canStart && (supportsChats || target) ? (
-                      startButton
-                    ) : null}
                     {canEdit ? (
                       <Button
                         variant="ghost-muted"
@@ -310,9 +302,27 @@ export function SidebarBots({
                       </Button>
                     ) : null}
                   </div>
+                  {supportsChats && canAsk ? (
+                    <BotWorkspacePicker
+                      environmentId={environmentId}
+                      projects={workspaces.projects}
+                      onSelect={(selected) => {
+                        setExpandedChats((current) => ({ ...current, [bot.id]: true }));
+                        start(bot, "chat", scopeProjectRef(environmentId, selected.id));
+                      }}
+                    >
+                      {startButton}
+                    </BotWorkspacePicker>
+                  ) : !supportsChats && canStart && target ? (
+                    startButton
+                  ) : null}
                 </div>
-                {selected && chats.length > 0 ? (
-                  <div className="ms-4 border-s border-sidebar-border ps-2">
+                {showChats && chats.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label={gt`Chats with ${{ name: bot.name }}`}
+                    className="ms-2.5 border-s border-sidebar-border ps-2"
+                  >
                     {visible.map((chat) => (
                       <button
                         type="button"
@@ -325,8 +335,26 @@ export function SidebarBots({
                         aria-current={chat.id === currentThreadId ? "page" : undefined}
                         onClick={() => onOpenThread(scopeThreadRef(environmentId, chat.id))}
                       >
-                        <MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />
-                        <bdi className="truncate">{chat.title}</bdi>
+                        {items.inProgress.includes(chat) ? (
+                          <span
+                            className="flex size-3.5 shrink-0 items-center justify-center"
+                            role="img"
+                            aria-label={gt`In progress`}
+                          >
+                            <span className="size-1.5 rounded-full bg-primary" />
+                          </span>
+                        ) : (
+                          <MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />
+                        )}
+                        <span className="min-w-0 text-start">
+                          <bdi className="block truncate">{chat.title}</bdi>
+                          <span className="block text-2xs text-sidebar-muted-foreground">
+                            <MiddleTruncate
+                              className="flex"
+                              value={projectNames.get(chat.projectId) ?? gt`Unavailable project`}
+                            />
+                          </span>
+                        </span>
                       </button>
                     ))}
                     {chats.length > 5 ? (
@@ -349,7 +377,9 @@ export function SidebarBots({
         <BotEditor
           environmentId={environmentId}
           {...(editing === "new" ? {} : { bot: editing })}
-          {...(project ? { project: { id: project.projectId, name: project.name } } : {})}
+          {...(project && ruleProjectName
+            ? { project: { id: project.projectId, name: ruleProjectName } }
+            : {})}
           onClose={() => {
             setExpanded(true);
             setEditing(null);

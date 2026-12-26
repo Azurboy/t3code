@@ -24,6 +24,7 @@ const testState = vi.hoisted(() => {
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
+    readonly projectId?: string;
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
@@ -370,6 +371,28 @@ describe("useNewThreadHandler", () => {
       "Read the playbook. ",
     );
   });
+});
+
+it("starts a fresh Bot draft in another checkout of the same repository", async () => {
+  const environmentId = "environment-ssh" as EnvironmentId;
+  testState.reset({
+    draftId: "draft-open",
+    environmentId,
+    projectId: "another-checkout",
+    promotedTo: null,
+    threadId: "thread-open",
+  });
+  testState.openEmptyDraft("draft-open");
+  const target = { environmentId, projectId: "project-remote" as ProjectId };
+  const botChat = { environmentId, id: "designer", kind: "chat" } as const;
+  const opened = await useNewThreadHandler()(target, { botChat });
+  expect(opened?.draftId).toBe("draft-delayed");
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+    "remote-project",
+    target,
+    "draft-delayed",
+    expect.objectContaining({ botChat, environmentSelection: "manual" }),
+  );
 });
 
 describe("useNewThreadHandler with a thread group", () => {

@@ -1482,6 +1482,30 @@ describe("mobile composer drafts", () => {
     expect(appAtomRegistry.get(home)).toBeNull();
   });
 
+  it("keeps independent drafts and project selections for one Bot on two projects", () => {
+    const environmentId = EnvironmentId.make("local");
+    const clip = { environmentId, projectId: ProjectId.make("clip") };
+    const lab = { environmentId, projectId: ProjectId.make("lab") };
+    const selection = { botId: "designer", botRevision: 2, botChat: "chat" } as const;
+    const first = createNewTaskDraft(clip);
+    updateComposerDraftSettings(first, { botSelection: selection });
+    setComposerDraftText(first, "Review the timeline");
+    const second = createNewTaskDraft(lab);
+    updateComposerDraftSettings(second, { botSelection: selection });
+    setComposerDraftText(second, "Review the controls");
+    expect(getComposerDraftSnapshot(first)).toMatchObject({
+      project: clip,
+      botSelection: selection,
+      text: "Review the timeline",
+    });
+    clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
+    expect(getComposerDraftSnapshot(second)).toMatchObject({
+      project: lab,
+      botSelection: selection,
+      text: "Review the controls",
+    });
+  });
+
   it("keeps a Bot on another project of the same host but drops it across hosts", () => {
     const environmentId = EnvironmentId.make("local");
     const ref = { environmentId, projectId: ProjectId.make("saved") };

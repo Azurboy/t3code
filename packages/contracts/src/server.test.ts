@@ -919,7 +919,7 @@ describe("sparse ServerSettings wire encoding", () => {
     },
   };
 
-  it("keeps a Bot's default project and folder capability across compact sync with older profiles", () => {
+  it("round-trips legacy Bot settings during compact sync without advertising folder defaults", () => {
     const role = {
       id: "review",
       revision: 1,
@@ -939,14 +939,13 @@ describe("sparse ServerSettings wire encoding", () => {
       config: {
         ...baseCompactConfig,
         botChats: true,
-        botWorkspaces: true,
         sparseSettings: { botProfiles: profiles },
       },
     });
     expect(result.type).toBe("compactSnapshot");
     if (result.type === "compactSnapshot") {
       const expanded = expandCompactServerConfig(result.config);
-      expect(expanded.botWorkspaces).toBe(true);
+      expect(expanded).not.toHaveProperty("botWorkspaces");
       expect(expanded.settings.botProfiles).toEqual(profiles);
     }
   });

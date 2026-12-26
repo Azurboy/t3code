@@ -89,25 +89,33 @@ describe("Spec: Delegated Completion Delivery", () => {
   );
 
   it.effect(
-    "keeps a Bot chat and its one-off delegation in the chosen folder despite a different default",
+    "isolates concurrent chats for one Bot and keeps a consultation in its calling project",
     () =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("bot-selected-project");
         const chat = Thread.ref("selected");
+        const parallel = Thread.ref("parallel");
+        const otherCwd = yield* checkpointWorkspace("bot-other-project");
         const parentRun = derive.run({ threadId: chat, ordinal: 2 });
         const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${parentRun}`) });
-        const defaultProjectId = ProjectId.make("project:default");
+        const other = ProjectId.make("project:other");
         const selected = ProjectId.make("project:chosen");
         const scoped = {
           ...bot,
-          defaultProjectId,
-          memory: `Rule(${defaultProjectId}): DEFAULT_ONLY\nRule(${selected}): CHOSEN_ONLY`,
+          memory: `Rule(${other}): OTHER_ONLY\nRule(${selected}): CHOSEN_ONLY`,
         };
-        const second = { ...scoped, id: "second", name: "Second", prompt: "SECOND_OPINION" };
+        const second = {
+          ...scoped,
+          id: "second",
+          name: "Second",
+          prompt: "SECOND_OPINION",
+          memory: `Rule(${other}): OTHER_ONLY\nRule(${selected}): CONSULTANT_ONLY`,
+        };
         const story = Story.make({ name: "chosen", settings: { botProfiles: [scoped, second] } });
         yield* story(
           Story.when(
             Thread.create(chat, {
+              projectId: selected,
               worktreePath: cwd,
               initialMessage: {
                 messageId: MessageId.make("open-selected"),
@@ -120,10 +128,31 @@ describe("Spec: Delegated Completion Delivery", () => {
           Story.call(Provider.startTurn, {
             threadId: chat,
             cwd,
-            text: /^(?![\s\S]*DEFAULT_ONLY)[\s\S]*CHOSEN_ONLY[\s\S]*Check this folder/,
+            text: /^(?![\s\S]*OTHER_ONLY)[\s\S]*CHOSEN_ONLY[\s\S]*Check this folder/,
           }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(chat)),
+          Story.when(
+            Thread.create(parallel, {
+              projectId: other,
+              worktreePath: otherCwd,
+              initialMessage: {
+                messageId: MessageId.make("open-parallel"),
+                text: "Review the other project.",
+                context: { ...context, botChat: "chat" },
+                attachments: [],
+              },
+            }),
+          ),
+          Story.call(Provider.startTurn, {
+            threadId: parallel,
+            cwd: otherCwd,
+            text: /^(?![\s\S]*CHOSEN_ONLY)[\s\S]*OTHER_ONLY[\s\S]*Review the other project/,
+          }),
+          Story.succeed(Provider.startTurn),
+          Story.emit(Provider.turnRunning(parallel)),
+          Story.runs(chat, ["running"]),
+          Story.runs(parallel, ["running"]),
           Story.emit(Provider.turnCompleted(chat)),
           Story.when(
             Thread.send(chat, "Fresh review.", { context: { ...context, botId: second.id } }),
@@ -131,14 +160,19 @@ describe("Spec: Delegated Completion Delivery", () => {
           Story.call(Provider.startTurn, {
             threadId: child,
             cwd,
-            text: /^(?![\s\S]*DEFAULT_ONLY)[\s\S]*SECOND_OPINION[\s\S]*CHOSEN_ONLY[\s\S]*Fresh review/,
+            text: /^(?![\s\S]*OTHER_ONLY)[\s\S]*SECOND_OPINION[\s\S]*CONSULTANT_ONLY[\s\S]*Fresh review/,
           }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(child)),
           Story.shell(child, (shell) => assert.equal(shell.projectId, selected)),
           Story.emit(Provider.turnCompleted(child)),
-          Story.turnStarts(chat, /CHOSEN_ONLY/),
+          Story.turnStarts(
+            chat,
+            /^(?![\s\S]*(?:SECOND_OPINION|OTHER_ONLY|CONSULTANT_ONLY))[\s\S]*CHOSEN_ONLY/,
+          ),
           Story.emit(Provider.turnCompleted(chat)),
+          Story.runs(parallel, ["running"]),
+          Story.emit(Provider.turnCompleted(parallel)),
         );
       }).pipe(Effect.scoped),
   );

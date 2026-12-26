@@ -4,7 +4,8 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments, saved } = vi.hoisted(() => ({
+const { enqueueNewChat, restoreDraftAttachments, saved, randomUUID } = vi.hoisted(() => ({
+  randomUUID: vi.fn(() => "thread"),
   saved: {
     config: null as object | null,
     preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
@@ -28,7 +29,7 @@ const photo = {
 };
 
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "thread",
+  randomUUID,
   t3Platform: () => ({
     readCacheFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -258,6 +259,34 @@ it("pins a Bot's chosen project before the first render and queues it on that ho
   });
   resetNewChat(draft);
   drafts.clearComposerDraft(key);
+});
+
+it("keeps two new chats with one Bot in their own projects when the first is sent", () => {
+  const environmentId = EnvironmentId.make("env");
+  const bot = { botId: "designer", botRevision: 4, botChat: "chat" } as const;
+  const clip = { environmentId, projectId: ProjectId.make("clip") };
+  const lab = { environmentId, projectId: ProjectId.make("lab") };
+  randomUUID.mockReturnValueOnce("first").mockReturnValueOnce("second");
+  beginNewBotChat(clip, bot);
+  const first = appAtomRegistry.get(newChatDraftAtom)!;
+  drafts.setComposerDraftText("env:first", "Review the timeline");
+  beginNewBotChat(lab, bot);
+  const second = appAtomRegistry.get(newChatDraftAtom)!;
+  expect(drafts.readComposerDraft("env:first")).toMatchObject({
+    newChat: clip,
+    botSelection: bot,
+    text: "Review the timeline",
+  });
+  drafts.setComposerDraftText("env:second", "Review the controls");
+  resetNewChat(first);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(second);
+  expect(drafts.readComposerDraft("env:second")).toMatchObject({
+    newChat: lab,
+    botSelection: bot,
+    text: "Review the controls",
+  });
+  drafts.clearComposerDraft("env:first");
+  drafts.clearComposerDraft("env:second");
 });
 
 it("keeps a Bot on its removed clone until the user explicitly chooses a replacement", () => {

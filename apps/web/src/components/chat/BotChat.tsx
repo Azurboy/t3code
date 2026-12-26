@@ -1,4 +1,4 @@
-import { resolveBotWorkspace } from "@t3tools/client-runtime/bots";
+import { botProjectLabels } from "@t3tools/client-runtime/bots";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -57,7 +57,7 @@ function useStartBotChat(environmentId: EnvironmentId, botId: string) {
   };
 }
 
-function HomeNewChat({
+function NewBotChat({
   environmentId,
   profile,
 }: {
@@ -69,52 +69,26 @@ function HomeNewChat({
   const canStart = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const start = useStartBotChat(environmentId, profile.id);
   if (!workspaces.enabled || !canStart) return null;
-  const { project, missing } = resolveBotWorkspace({
-    environmentId,
-    projects: workspaces.projects,
-    defaultProjectId: profile.defaultProjectId,
-  });
   return (
-    <div className="flex min-w-0 items-center">
-      {project ? (
-        <Button
-          type="button"
-          variant="ghost-muted"
-          size="compact"
-          className="min-w-0"
-          title={project.workspaceRoot}
-          aria-label={gt`Start a chat with ${{ name: profile.name }} in ${{ project: project.title }}`}
-          onClick={() => start(project)}
-        >
-          <SquarePenIcon aria-hidden />
-          <span className="max-w-44 truncate">
-            <T>New chat</T> · <bdi>{project.title}</bdi>
-          </span>
-        </Button>
-      ) : null}
-      <BotWorkspacePicker
-        environmentId={environmentId}
-        projects={workspaces.projects}
-        selectedId={project?.id}
-        onSelect={start}
+    <BotWorkspacePicker
+      environmentId={environmentId}
+      projects={workspaces.projects}
+      onSelect={start}
+    >
+      <Button
+        type="button"
+        variant="ghost-muted"
+        size="compact"
+        aria-label={gt`Choose a working folder for a new chat`}
+        title={gt`Choose a working folder for a new chat`}
       >
-        <Button
-          type="button"
-          variant="ghost-muted"
-          size={project ? "icon-xs" : "compact"}
-          aria-label={gt`Choose a working folder for a new chat`}
-          title={gt`Choose a working folder for a new chat`}
-        >
-          {project ? null : (
-            <>
-              <FolderIcon aria-hidden />
-              <span className="truncate">{missing ? gt`Folder unavailable` : gt`New chat`}</span>
-            </>
-          )}
-          <ChevronDownIcon aria-hidden />
-        </Button>
-      </BotWorkspacePicker>
-    </div>
+        <SquarePenIcon aria-hidden />
+        <span className="hidden sm:inline">
+          <T>New chat</T>
+        </span>
+        <ChevronDownIcon aria-hidden />
+      </Button>
+    </BotWorkspacePicker>
   );
 }
 
@@ -219,8 +193,8 @@ export function BotChatBar({
         {chat.bot.kind === "home" ? gt`Home chat` : chat.bot.kind === "task" ? gt`Task` : gt`Chat`}
       </span>
       <span className="flex-1" />
-      {chat.bot.kind === "home" && profile ? (
-        <HomeNewChat environmentId={chat.environmentId} profile={profile} />
+      {chat.bot.kind !== "task" && profile ? (
+        <NewBotChat environmentId={chat.environmentId} profile={profile} />
       ) : null}
       <Button
         size="compact"
@@ -315,7 +289,7 @@ function BotItemSection({
               <span className="min-w-0">
                 <bdi className="line-clamp-2 break-words">{row.title}</bdi>
                 <bdi className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {projectNames.get(row.projectId)}
+                  {projectNames.get(row.projectId) ?? gt`Unavailable project`}
                 </bdi>
               </span>
             </button>
@@ -341,11 +315,7 @@ export function BotItems({
   const navigate = useNavigate();
   const threads = useQuietThreadShells();
   const projects = useProjects();
-  const projectNames = new Map(
-    projects
-      .filter((project) => project.environmentId === environmentId)
-      .map((project) => [project.id, project.title]),
-  );
+  const projectNames = botProjectLabels(projects.filter((p) => p.environmentId === environmentId));
   const { items } = botChats(
     threads.filter((row) => row.environmentId === environmentId),
     bot.id,

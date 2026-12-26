@@ -1,9 +1,8 @@
 import { environmentProjects } from "../../state/threads.ts";
-import { BotFolderPicker } from "./BotFolderPicker.tsx";
 import { BotHome } from "./BotHome.tsx";
 import {
   botDraft,
-  resolveBotWorkspace,
+  availableBotWorkspaces,
   botMemoryPrefix,
   botDraftError,
   botProfilesPatch,
@@ -19,7 +18,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -88,10 +87,6 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     serverEnvironment.configValueAtom(target.environmentId),
     (config) => config?.botChats === true,
   );
-  const hasWorkspaces = useAtomValue(
-    serverEnvironment.configValueAtom(target.environmentId),
-    (config) => config?.botWorkspaces === true,
-  );
   const [homeId, setHomeId] = useState<string | null>(target.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const writable = useAtomValue(
@@ -121,14 +116,16 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     setEditor((current) => current && { ...current, draft: { ...current.draft, [field]: value } });
   };
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const { project: ruleProject, missing } = resolveBotWorkspace({
-    environmentId: target.environmentId,
-    projects,
-    defaultProjectId: hasWorkspaces ? editor?.draft.defaultProjectId : null,
-    currentProjectId: target.projectId,
-  });
-  const missingFolder = hasWorkspaces && missing;
-  const ruleProjectId = ruleProject?.id;
+  const scratchRoot = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
+  const ruleProject =
+    target.projectId && editor
+      ? availableBotWorkspaces(projects, target.environmentId, scratchRoot).find(
+          (project) => project.id === target.projectId,
+        )
+      : null;
   const fields = [
     { key: "name", label: m(msg("Name")), limit: BOT_LIMITS.name },
     { key: "avatar", label: m(msg("Avatar")), limit: BOT_LIMITS.avatar },
@@ -148,7 +145,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     native?.dismissSheet();
   };
   const submit = async (remove: boolean) => {
-    if (!editor || inFlight.current || !writable || saving || (!remove && missingFolder)) return;
+    if (!editor || inFlight.current || !writable || saving) return;
     if (
       remove &&
       editing &&
@@ -192,7 +189,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       const saved = next.find((bot) =>
         editing ? bot.id === editing.id : !profiles.some((prev) => prev.id === bot.id),
       );
-      if (saved && hasWorkspaces) {
+      if (saved && hasChats) {
         if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session) return;
         if (target.selectedId === saved.id)
           setComposerBot(target.draftKey, { botId: saved.id, botRevision: saved.revision });
@@ -216,50 +213,32 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             {editing ? m(msg("Edit Bot")) : m(msg("New Bot"))}
           </Text>
           {fields.map((field) => (
-            <Fragment key={field.key}>
-              <GroupedSection title={field.label}>
-                <FieldRow
-                  key={field.key === "memory" ? memoryKey : field.key}
-                  disabled={saving}
-                  defaultValue={editor.draft[field.key]}
-                  onChange={(value) => update(field.key, value)}
-                  multiline={field.key === "prompt" || field.key === "memory"}
-                  verbatim
-                  takesEdit={(_, value) => value.length > field.limit}
-                />
-              </GroupedSection>
-              {field.key === "avatar" && hasWorkspaces ? (
-                <BotFolderPicker
-                  mode="default"
-                  environmentId={target.environmentId}
-                  value={editor.draft.defaultProjectId}
-                  disabled={saving}
-                  onBusy={setSaving}
-                  onChoose={(id) => update("defaultProjectId", id)}
-                />
-              ) : null}
-            </Fragment>
+            <GroupedSection key={field.key} title={field.label}>
+              <FieldRow
+                key={field.key === "memory" ? memoryKey : field.key}
+                disabled={saving}
+                defaultValue={editor.draft[field.key]}
+                onChange={(value) => update(field.key, value)}
+                multiline={field.key === "prompt" || field.key === "memory"}
+                verbatim
+                takesEdit={(_, value) => value.length > field.limit}
+              />
+            </GroupedSection>
           ))}
-          {ruleProjectId ? (
+          {ruleProject ? (
             <Button
-              label={
-                ruleProject
-                  ? m(msg`Add a rule for ${{ project: ruleProject.title }}`)
-                  : m(msg("Add a rule for this project"))
-              }
+              label={m(msg`Add a rule for ${{ project: ruleProject.title }}`)}
               icon="plus"
               compact
               disabled={saving}
               onPress={() => {
-                if (ruleProjectId) {
-                  update(
-                    "memory",
-                    editor.draft.memory +
-                      (editor.draft.memory ? "\n" : "") +
-                      botMemoryPrefix(ruleProjectId),
-                  );
-                  setMemoryKey((key) => key + 1);
-                }
+                update(
+                  "memory",
+                  editor.draft.memory +
+                    (editor.draft.memory ? "\n" : "") +
+                    botMemoryPrefix(ruleProject.id),
+                );
+                setMemoryKey((key) => key + 1);
               }}
             />
           ) : null}
@@ -272,10 +251,10 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             </Text>
           ) : null}
           <Button
-            label={hasWorkspaces ? m(msg("Save")) : m(msg("Save and use"))}
+            label={hasChats ? m(msg("Save")) : m(msg("Save and use"))}
             tone="primary"
             fullWidth
-            disabled={saving || problem !== null || missingFolder || !writable}
+            disabled={saving || problem !== null || !writable}
             onPress={() => void submit(false)}
           />
           <Button
@@ -298,7 +277,6 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       ) : homeBot ? (
         <BotHome
           environmentId={target.environmentId}
-          projectId={target.projectId}
           bot={homeBot}
           onBack={() => setHomeId(null)}
           {...(writable ? { onEdit: () => openEditor(botDraft(homeBot), homeBot) } : {})}

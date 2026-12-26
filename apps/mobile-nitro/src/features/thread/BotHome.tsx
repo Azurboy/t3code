@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
-import { availableBotWorkspaces, resolveBotWorkspace } from "@t3tools/client-runtime/bots";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { botProjectLabels } from "@t3tools/client-runtime/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { BotChatKind, BotProfile } from "@t3tools/contracts/bots";
@@ -26,13 +25,12 @@ import { BotFolderPicker } from "./BotFolderPicker.tsx";
 
 export function BotHome(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | undefined;
   readonly bot: BotProfile;
   readonly onBack: () => void;
   readonly onEdit?: () => void;
   readonly onNavigate: (navigate: () => void) => void;
 }) {
-  const { environmentId, projectId, bot } = props;
+  const { environmentId, bot } = props;
   const m = useMessages();
   const theme = useTheme();
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
@@ -44,23 +42,10 @@ export function BotHome(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom).filter(
     (project) => project.environmentId === environmentId,
   );
-  const hasWorkspaces = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.botWorkspaces === true,
-  );
-  const [override, setOverride] = useState<ProjectId | null>(null);
-  const { project, missing } = resolveBotWorkspace({
-    environmentId,
-    projects: hasWorkspaces
-      ? availableBotWorkspaces(projects, environmentId, scratchRoot)
-      : projects,
-    currentProjectId: projectId,
-    defaultProjectId: hasWorkspaces ? (override ?? bot.defaultProjectId) : null,
+  const projectNames = botProjectLabels(projects, {
+    root: scratchRoot,
+    label: m(msg("No project")),
   });
-  const projectName = (id: ProjectId) => {
-    const entry = projects.find((candidate) => candidate.id === id);
-    return entry && !isScratchProject(entry, scratchRoot) ? entry.title : m(msg("No project"));
-  };
   const { home, chats, items } = botChats(
     threads.filter((thread) => thread.environmentId === environmentId),
     bot.id,
@@ -167,26 +152,12 @@ export function BotHome(props: {
           {m(msg("Could not start without a project"))}
         </Text>
       ) : null}
-      {hasWorkspaces ? (
-        <BotFolderPicker
-          mode="once"
-          environmentId={environmentId}
-          value={project?.id ?? null}
-          missing={missing}
-          disabled={opening}
-          onBusy={setOpening}
-          onChoose={setOverride}
-        />
-      ) : null}
-      {project ? (
-        <Button
-          label={m(msg`New chat · ${{ project: projectName(project.id) }}`)}
-          icon="plus"
-          fullWidth
-          disabled={opening}
-          onPress={() => start(project.id, "chat")}
-        />
-      ) : null}
+      <BotFolderPicker
+        environmentId={environmentId}
+        disabled={opening}
+        onBusy={setOpening}
+        onChoose={(id) => start(id, "chat")}
+      />
       <View layout={{ flexDirection: "row", gap: 8 }}>
         <Button
           label={m(msg("Chats"))}
@@ -213,8 +184,9 @@ export function BotHome(props: {
               <GroupedRow
                 key={thread.id}
                 title={thread.title}
-                subtitle={projectName(thread.projectId)}
-                subtitleLines={1}
+                subtitle={projectNames.get(thread.projectId) ?? m(msg("Project unavailable"))}
+                subtitleLines={2}
+                disabled={opening}
                 chevron
                 onPress={() => open(thread)}
               />

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
 import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/orca/botSearch";
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
@@ -29,6 +29,25 @@ export function availableBotWorkspaces(
     );
 }
 
+/** Use a path to distinguish projects with the same title on this computer. */
+export function botProjectLabels(
+  projects: readonly EnvironmentProject[],
+  scratch?: { root: string | null | undefined; label: string },
+) {
+  const counts = new Map<string, number>();
+  for (const { title } of projects) counts.set(title, (counts.get(title) ?? 0) + 1);
+  return new Map(
+    projects.map((project) => [
+      project.id,
+      scratch && isScratchProject(project, scratch.root)
+        ? scratch.label
+        : counts.get(project.title) === 1
+          ? project.title
+          : project.workspaceRoot,
+    ]),
+  );
+}
+
 /** Search display names and paths together. Folding is for search only, never for directory identity. */
 export function matchBotWorkspaces(projects: readonly EnvironmentProject[], query: string) {
   const parsed = parseBotSearchQuery(query);
@@ -36,33 +55,6 @@ export function matchBotWorkspaces(projects: readonly EnvironmentProject[], quer
   return projects.filter((project) =>
     matchIndexed(indexText(project.title + "\n" + project.workspaceRoot), parsed),
   );
-}
-
-/** Resolve the destination *before* creating a new project chat. The draft then owns its project.
- * A removed default must never turn the currently open repository into an implicit fallback. */
-export function resolveBotWorkspace<
-  Project extends {
-    readonly id: ProjectId;
-    readonly environmentId: EnvironmentId;
-    readonly archivedAt?: string | null | undefined;
-    readonly isScratch?: boolean | undefined;
-  },
->(input: {
-  readonly environmentId: EnvironmentId;
-  readonly projects: readonly Project[];
-  readonly defaultProjectId?: ProjectId | null | undefined;
-  readonly currentProjectId?: ProjectId | null | undefined;
-}) {
-  const id = input.defaultProjectId ?? input.currentProjectId;
-  const project =
-    input.projects.find(
-      (entry) =>
-        entry.environmentId === input.environmentId &&
-        entry.id === id &&
-        entry.archivedAt == null &&
-        (input.defaultProjectId == null || !entry.isScratch),
-    ) ?? null;
-  return { project, missing: project === null && input.defaultProjectId != null };
 }
 
 /** A path is only used to find or register a project on the chosen computer. */
@@ -92,7 +84,6 @@ export function resolveBotFolderPath(input: {
 }
 
 export interface BotDraft {
-  defaultProjectId: ProjectId | null;
   name: string;
   avatar: string;
   prompt: string;
@@ -102,7 +93,6 @@ export interface BotDraft {
 
 export function botDraft(bot?: BotProfile): BotDraft {
   return {
-    defaultProjectId: bot?.defaultProjectId ?? null,
     name: bot?.name ?? "",
     avatar: bot?.avatar ?? DEFAULT_BOT_AVATAR,
     prompt: bot?.prompt ?? "",
@@ -205,7 +195,6 @@ export function saveBot(
   const bot: BotProfile = {
     id: existing?.id ?? createId(),
     revision: (existing?.revision ?? 0) + 1,
-    ...(draft.defaultProjectId == null ? {} : { defaultProjectId: draft.defaultProjectId }),
     name: draft.name.trim(),
     avatar: draft.avatar.trim() || DEFAULT_BOT_AVATAR,
     prompt: draft.prompt.trim(),
