@@ -1,3 +1,13 @@
+import {
+  advertisedModel,
+  botTaskOptions,
+  botTaskTarget,
+  invalidOptionSelections,
+  modelCatalogSwitchedByOptions,
+  providerConstraints,
+  selectsModel,
+  withWorkspaceModels,
+} from "./delegatedTaskModels.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -70,7 +80,6 @@ import {
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -83,11 +92,7 @@ import {
   scheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
 import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
-import {
-  isProviderAvailable,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts/server";
+import { type ServerProvider, type ServerProviderModel } from "@t3tools/contracts/server";
 import {
   resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValues,
@@ -478,14 +483,6 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
   };
 }
 
-const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-
-const advertisedModel = (provider: ServerProvider, model: string) =>
-  provider.models.find((candidate) => candidate.slug === model) ??
-  provider.models.find((candidate) =>
-    candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
-  );
-
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
 function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   if (provider.driver !== "antigravity" || advertisedModel(provider, model)) return;
@@ -503,54 +500,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   }
 }
 
-/** A folder's own provider config can add models that only its workspace snapshot lists. */
-export const withWorkspaceModels = (
-  providers: ReadonlyArray<ServerProvider>,
-  cwd: string | undefined,
-): ReadonlyArray<ServerProvider> =>
-  cwd === undefined
-    ? providers
-    : providers.map((provider) => {
-        const models = provider.workspaceSnapshots?.find(
-          (snapshot) => snapshot.cwd === cwd,
-        )?.models;
-        return models === undefined ? provider : { ...provider, models };
-      });
-
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
-
-/**
- * On the generic ACP driver an unlisted model can belong to the catalog another picked option
- * switches to (an agent's provider choice). Returns the listed model whose descriptors offer that
- * switch; the ACP session checks the model against the catalog the agent advertises after applying
- * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
- */
-export const modelCatalogSwitchedByOptions = (
-  provider: ServerProvider,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-) => {
-  if (
-    provider.driver !== ACP_DRIVER_KIND ||
-    options === undefined ||
-    advertisedModel(provider, model) !== undefined
-  ) {
-    return undefined;
-  }
-  return provider.models.find((candidate) =>
-    options.some((selection) => {
-      const descriptor = candidate.capabilities?.optionDescriptors?.find(
-        (entry) => entry.id === selection.id,
-      );
-      return (
-        descriptor?.type === "select" &&
-        descriptor.role === undefined &&
-        descriptor.currentValue !== selection.value &&
-        descriptor.options.some((choice) => choice.id === selection.value)
-      );
-    }),
-  );
-};
 
 /** A provider that lists no models accepts any slug. */
 export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
@@ -571,33 +521,6 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
   );
 };
 
-function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
-
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -606,11 +529,6 @@ function knownOptions(
   if (options === undefined || descriptors === undefined) return options;
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
 }
-
-const selectsModel = (selection: ModelSelection, provider: ServerProvider, model: string) =>
-  selection.instanceId === provider.instanceId &&
-  (advertisedModel(provider, selection.model)?.slug ?? selection.model) ===
-    (advertisedModel(provider, model)?.slug ?? model);
 
 /**
  * The options the user saved with their default or fallback model, when a delegated task runs that
@@ -629,43 +547,6 @@ export function savedModelOptions(
     knownOptions(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
     descriptors ?? [],
   );
-}
-
-/** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
-function invalidOptionSelections(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
-): ReadonlyArray<string> {
-  const problems: Array<string> = [];
-  const seen = new Set<string>();
-  for (const selection of selections) {
-    if (seen.has(selection.id)) {
-      problems.push(`Option ${selection.id} was specified more than once.`);
-      continue;
-    }
-    seen.add(selection.id);
-    if (descriptors === undefined) continue;
-    const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
-    if (descriptor === undefined) {
-      const known = descriptors.map((candidate) => candidate.id).join(", ");
-      problems.push(`Unknown option ${selection.id}; supported options: ${known || "none"}.`);
-      continue;
-    }
-    if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
-      problems.push(`Option ${selection.id} expects a boolean value.`);
-      continue;
-    }
-    if (
-      descriptor.type === "select" &&
-      !descriptor.options.some((choice) => choice.id === selection.value)
-    ) {
-      const choices = selectableProviderOptionChoices(descriptor)
-        .map((choice) => choice.id)
-        .join(", ");
-      problems.push(`Option ${selection.id} must be one of: ${choices}.`);
-    }
-  }
-  return problems;
 }
 
 /** Validate and normalize requested options against the model's advertised option descriptors. */
@@ -2128,7 +2009,9 @@ const make = Effect.gen(function* () {
     return resolved.pipe(
       // The folder can offer options, such as its own agents, that the machine's models lack.
       Effect.catchIf(
-        (error) => error.code === "invalid_request" && input.target?.options !== undefined,
+        (error) =>
+          error.code === "invalid_request" &&
+          (input.target?.options !== undefined || input.botDefault?.options !== undefined),
         (error) =>
           cwd === undefined
             ? Effect.fail(error)
@@ -2181,6 +2064,7 @@ const make = Effect.gen(function* () {
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
+    readonly botDefault?: ModelSelection | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
@@ -2280,21 +2164,23 @@ const make = Effect.gen(function* () {
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
+    const botDefault =
+      input.botDefault && selectsModel(input.botDefault, provider, model)
+        ? input.botDefault
+        : undefined;
+    const picks = botDefault
+      ? botTaskOptions(provider, botDefault, input.target?.options)
+      : input.target?.options;
     const optionCatalogModel =
       requestedModel === undefined
         ? undefined
-        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
+        : modelCatalogSwitchedByOptions(provider, model, picks);
     if (requestedModel !== undefined && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const validatedOptions = validateModelOptions(
-      provider,
-      model,
-      input.target?.options,
-      optionCatalogModel,
-    );
+    const validatedOptions = validateModelOptions(provider, model, picks, optionCatalogModel);
     // A retry only replays its accepted command; options it can no longer validate must not refuse it.
     const requestedOptions = yield* input.skipAgentModeRefusal === true
       ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
@@ -2312,12 +2198,12 @@ const make = Effect.gen(function* () {
     }
 
     let options: ReadonlyArray<ProviderOptionSelection> | undefined;
-    if (selectsModel(inheritedSelection, provider, model)) {
+    if (!botDefault && selectsModel(inheritedSelection, provider, model)) {
       options = knownOptions(
         withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
         descriptors,
       );
-    } else if (input.skipProjectEnablementFilter !== true) {
+    } else if (!botDefault && input.skipProjectEnablementFilter !== true) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
@@ -3569,6 +3455,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      let botDefault: ModelSelection | undefined;
       if (wantsBot) {
         if (
           input.botId === undefined ||
@@ -3591,6 +3478,7 @@ const make = Effect.gen(function* () {
             "That Bot is unavailable or changed. Check orchestrator_capabilities before delegating.",
           );
         }
+        botDefault = bot.defaultModelSelection ?? undefined;
         title = botTaskTitle(bot.name, title ?? input.task);
       }
       if (
@@ -3625,7 +3513,8 @@ const make = Effect.gen(function* () {
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: botTaskTarget(botDefault, input.target),
+        botDefault,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,

@@ -109,7 +109,8 @@ import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { BotAvatar } from "./BotAvatar";
 import { BotChatBar, BotDraftWorkspace, BotItems } from "./chat/BotChat";
-import { useBotBanner } from "./chat/botSelection";
+import { botChatDefaultModel, botModelAvailable } from "@t3tools/client-runtime/bots";
+import { BOT_MODEL_UNAVAILABLE, useBotBanner } from "./chat/botSelection";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
@@ -1060,13 +1061,22 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   }
-  const draftDefaultModelSelection = draftThread
-    ? resolveProjectSettings(
-        settings,
-        fallbackDraftProject?.id ?? null,
-        fallbackDraftProject ?? undefined,
-      ).settings.defaultModelSelection
-    : null;
+  const botDraftDefault = serverThread
+    ? null
+    : botChatDefaultModel(
+        environmentById.get(environmentId)?.serverConfig,
+        environmentId,
+        draftThread?.botChat,
+      );
+  const draftDefaultModelSelection =
+    botDraftDefault ??
+    (draftThread
+      ? resolveProjectSettings(
+          settings,
+          fallbackDraftProject?.id ?? null,
+          fallbackDraftProject ?? undefined,
+        ).settings.defaultModelSelection
+      : null);
   const draftProviders = draftThread
     ? (providersByEnvironment.get(draftThread.environmentId) ?? EMPTY_PROVIDERS)
     : EMPTY_PROVIDERS;
@@ -1096,6 +1106,7 @@ export default function ChatView(props: ChatViewProps) {
   const draftModelResolution = draftThread
     ? resolveNewThreadModelSelection({
         defaultSelection: draftResolvedDefaultSelection,
+        explicitSelection: botDraftDefault,
         fallbackSelection: settings.fallbackModelSelection,
         providers: draftProviders,
         settings,
@@ -1434,9 +1445,10 @@ export default function ChatView(props: ChatViewProps) {
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
-    !isServerThread && draftFallback
+    botDraftDefault ??
+    (!isServerThread && draftFallback
       ? draftFallback.selection
-      : activeProjectSettings.settings.defaultModelSelection;
+      : activeProjectSettings.settings.defaultModelSelection);
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(
       activeProjectRef && readNewThreadProjectRef(activeProjectRef),
@@ -3216,6 +3228,16 @@ export default function ChatView(props: ChatViewProps) {
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
   const [botItemsOverride, setBotItemsExpanded] = useState<boolean>();
   const selectedBotBanner = useBotBanner(composerDraftTarget, environmentId, settings.botProfiles);
+  const botModelWarning =
+    botDraftDefault &&
+    draftThread &&
+    !botModelAvailable(
+      { providers: providerStatuses, settings, managedPolicy: serverConfig?.managedPolicy },
+      composerSelectedModelSelection ?? botDraftDefault,
+      draftThread.projectId,
+    )
+      ? messages(BOT_MODEL_UNAVAILABLE)
+      : null;
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3278,6 +3300,13 @@ export default function ChatView(props: ChatViewProps) {
       selectedBotBanner && activePendingApproval === null && !activePendingUserInput
         ? [selectedBotBanner]
         : [];
+    if (botModelWarning)
+      botItems.push({
+        id: "bot-model-unavailable",
+        variant: "warning",
+        icon: null,
+        title: botModelWarning,
+      });
     const freshSessionItems =
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
@@ -4634,6 +4663,7 @@ export default function ChatView(props: ChatViewProps) {
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
+                                      botModelWarning ??
                                       (isEnvironmentChanging
                                         ? gt`Preparing machine`
                                         : isRevertingCheckpoint

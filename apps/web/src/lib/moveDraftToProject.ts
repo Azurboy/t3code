@@ -17,6 +17,7 @@ import {
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
+import { hasExplicitComposerModelSelection } from "./chatThreadActions";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
@@ -38,6 +39,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     (session.environmentId !== project.environmentId &&
       pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
     (!composerDraftHasUserContent(draft) &&
+      !(session.botChat && hasExplicitComposerModelSelection(draft)) &&
       countPreparingComposerImages(composerTargetKey(draftId)) === 0 &&
       !hasPendingKeys(composerTargetKey(draftId)) &&
       !hasActiveVoiceInput(composerTargetKey(draftId)))

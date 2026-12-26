@@ -2358,6 +2358,8 @@
   "5a12c143f6b044ea": "This removes its instructions, skills and memory from this computer.",
   "42c7429b70e5d8bc": "Couldn't save Bots. Try again.",
   "27f32f1c36a59e73": "Edit Bot",
+  "f70ac49c6f28e04b": "Default agent",
+  "f277aa48ceda4cc6": "Use thread defaults",
   "3a1e3ea77940f516": "New Bot",
   "25cd29c499e7eebb": ["Add a rule for ", ["project"]],
   "faa4a880012c3fcf": "Unmarked rules apply across projects. Never include secrets.",

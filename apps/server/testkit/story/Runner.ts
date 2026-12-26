@@ -1,5 +1,7 @@
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as ProviderRegistryMock from "../../src/provider/testUtils/providerRegistryMock.ts";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import { ServerSettingsService } from "../../src/serverSettings.ts";
 import type {
@@ -56,6 +58,7 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  readonly providerSnapshots?: ReadonlyArray<ServerProvider>;
   readonly settings?: {
     readonly backgroundCompactionEnabled?: boolean;
     readonly botProfiles?: ReadonlyArray<BotProfile>;
@@ -82,6 +85,7 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
+    providerSnapshots,
     providers,
     settings,
     ...harnessOptions
@@ -129,7 +133,12 @@ const run = Effect.fn("Story.run")(function* (
           },
         },
       ),
-    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+    ).pipe(
+      Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+      Layer.provide(
+        providerSnapshots ? ProviderRegistryMock.layer(providerSnapshots) : Layer.empty,
+      ),
+    ),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);

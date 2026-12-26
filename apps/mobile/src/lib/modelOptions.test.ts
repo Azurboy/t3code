@@ -223,6 +223,15 @@ describe("mobile model options", () => {
     expect(resolveSelectableModelSelection(config, usable, null)).toBe(usable);
     expect(resolveSelectableModelSelection(config, disabled, null)).toBeNull();
     expect(resolveSelectableModelSelection(config, removed, null)).toBeNull();
+    // Keep a Bot's requested agent visible until the user replaces the unavailable choice.
+    const bot = { botId: "designer", botRevision: 1 };
+    expect(resolveSelectableModelSelection(config, removed, null, bot)).toBeNull();
+    expect(
+      resolveSelectableModelSelection(config, removed, null, { ...bot, botChat: "chat" }),
+    ).toBe(removed);
+    expect(
+      resolveSelectableModelSelection(config, disabled, null, { ...bot, botChat: "home" }),
+    ).toBe(disabled);
     expect(isModelSelectionUnavailable(config, disabled, null)).toBe(true);
     expect(isModelSelectionUnavailable(config, removed, null)).toBe(false);
     expect(resolveSelectableModelSelection(null, disabled, null)).toBe(disabled);

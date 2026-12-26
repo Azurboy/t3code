@@ -1,3 +1,4 @@
+import { botModelAvailable, botModelOptionAllowed } from "@t3tools/client-runtime/bots";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   withRememberedModelOptions,
@@ -98,11 +99,20 @@ export type DraftModelPickerTarget = {
   readonly onSelectModel: (selection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
 };
-type PickerTarget = ThreadRef | DraftModelPickerTarget;
+type BotModelPickerTarget = Pick<
+  DraftModelPickerTarget,
+  "environmentId" | "selection" | "onSelectModel"
+> & {
+  readonly kind: "bot";
+  readonly query: string;
+};
+type PickerTarget = ThreadRef | DraftModelPickerTarget | BotModelPickerTarget;
 type Rail = "favorites" | string;
 
-function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
-  return target !== null && "kind" in target && target.kind === "draft";
+function isDraftTarget(
+  target: PickerTarget | null,
+): target is DraftModelPickerTarget | BotModelPickerTarget {
+  return target !== null && "kind" in target;
 }
 
 // apps/mobile's RUNTIME_MODE_CHOICES labels.
@@ -154,6 +164,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     projectId,
     options,
     selection,
+    draftSelection: draftProjectId ? settings.modelSelection : undefined,
     /** The model saved on the thread, whatever the composer has picked since. */
     stored: shell?.modelSelection ?? null,
     current,
@@ -583,24 +594,25 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       });
     }
   }
-  rows.push({
-    key: "runtime",
-    node: (
-      <OptionMenuRow
-        label={runtimeTitle}
-        value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
-        items={state.runtimeModes.map((choice) => ({
-          id: choice.mode,
-          title: m(choice.label),
-          on: choice.mode === state.runtimeMode,
-        }))}
-        onSelect={(id) => {
-          const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
-          if (choice) actions?.current.setRuntimeMode(choice.mode);
-        }}
-      />
-    ),
-  });
+  if (state.runtimeModes.length > 0)
+    rows.push({
+      key: "runtime",
+      node: (
+        <OptionMenuRow
+          label={runtimeTitle}
+          value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
+          items={state.runtimeModes.map((choice) => ({
+            id: choice.mode,
+            title: m(choice.label),
+            on: choice.mode === state.runtimeMode,
+          }))}
+          onSelect={(id) => {
+            const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
+            if (choice) actions?.current.setRuntimeMode(choice.mode);
+          }}
+        />
+      ),
+    });
 
   return (
     <View
@@ -671,16 +683,21 @@ function EmptyView(props: { readonly message: string }) {
   );
 }
 
-function ModelPickerContent() {
+// Android has one native sheet. Render the same picker inside the Bot sheet so its draft stays mounted.
+export function ModelPickerContent({ bot }: { readonly bot?: BotModelPickerTarget }) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const sheetSize = useViewControllerSize(useRootContext());
-  const target = useAtomValue(targetAtom);
-  const query = useAtomValue(queryAtom);
+  const nativeTarget = useAtomValue(targetAtom);
+  const nativeQuery = useAtomValue(queryAtom);
+  const target = bot ?? nativeTarget;
+  const query = bot?.query ?? nativeQuery;
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
-  const railChoice = useAtomValue(railAtom);
+  const nativeRail = useAtomValue(railAtom);
+  const [botRail, setBotRail] = useState<Rail | null>(null);
+  const railChoice = bot ? botRail : nativeRail;
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
@@ -688,7 +705,11 @@ function ModelPickerContent() {
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
   const draftOptions = draftTarget
-    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
+    ? draftTarget.kind === "bot"
+      ? buildModelOptions(draftConfig, draftTarget.selection, null).filter((item) =>
+          botModelAvailable(draftConfig, item.selection),
+        )
+      : buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
     : [];
   const draftCurrent = draftTarget
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
@@ -697,7 +718,8 @@ function ModelPickerContent() {
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
-  const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const runtimeMode =
+    draftTarget?.kind === "draft" ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -746,14 +768,17 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const descriptors = optionDescriptors(current, selection);
-  const runtimeModes = RUNTIME_MODE_CHOICES.filter(
-    (choice) =>
-      (current?.supportedRuntimeModes === undefined ||
-        current.supportedRuntimeModes.includes(choice.mode)) &&
-      (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
-        choice.mode === runtimeMode),
-  );
+  const allDescriptors = optionDescriptors(current, selection);
+  const descriptors = bot ? allDescriptors.filter(botModelOptionAllowed) : allDescriptors;
+  const runtimeModes = bot
+    ? []
+    : RUNTIME_MODE_CHOICES.filter(
+        (choice) =>
+          (current?.supportedRuntimeModes === undefined ||
+            current.supportedRuntimeModes.includes(choice.mode)) &&
+          (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
+            choice.mode === runtimeMode),
+      );
 
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
@@ -767,7 +792,8 @@ function ModelPickerContent() {
     const applySelection = (next: ModelSelection) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
-        appAtomRegistry.set(targetAtom, { ...target, selection: next });
+        if (target.kind === "draft")
+          appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
         rememberModelPick(target.threadId, next);
@@ -784,14 +810,15 @@ function ModelPickerContent() {
       );
     };
     actionsRef.current = {
-      selectRail: (id) => appAtomRegistry.set(railAtom, id),
+      selectRail: (id) => (bot ? setBotRail(id) : appAtomRegistry.set(railAtom, id)),
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
         if (key !== current?.key) {
           applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
         }
-        uikit().dismissSheet();
+        if (bot) setBotRail(option.providerKey);
+        else uikit().dismissSheet();
       },
       toggleLegacy: (providerKey) => {
         const next = new Set(appAtomRegistry.get(expandedLegacyAtom));
@@ -823,6 +850,7 @@ function ModelPickerContent() {
       setRuntimeMode: (mode) => {
         if (target === null) return;
         if (isDraftTarget(target)) {
+          if (target.kind === "bot") return;
           appAtomRegistry.set(targetAtom, { ...target, runtimeMode: mode });
           target.onUpdateRuntimeMode(mode);
           return;
@@ -889,8 +917,11 @@ function ModelPickerContent() {
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
   ].join("\0");
+  const hasOptions = runtimeModes.length > 0 || descriptors.length > 0;
   const pinsOptions =
-    !searching && sheetSize.height - insets.top - bottomInset >= PINNED_OPTIONS_MIN_HEIGHT;
+    hasOptions &&
+    !searching &&
+    sheetSize.height - insets.top - bottomInset >= PINNED_OPTIONS_MIN_HEIGHT;
 
   const optionsState: OptionsState = {
     descriptors,
@@ -1002,7 +1033,7 @@ function ModelPickerContent() {
     }
   }
 
-  if (!searching && !pinsOptions) {
+  if (hasOptions && !searching && !pinsOptions) {
     mainItems.push({ type: "options", key: "options", data: { signature: optionsSignature } });
   }
 

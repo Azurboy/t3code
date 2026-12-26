@@ -49,6 +49,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -473,6 +474,11 @@ function checkBotProfiles(
         bot.revision === before.revision + 1 ||
         (bot.revision === before.revision &&
           bot.defaultProjectId === before.defaultProjectId &&
+          (bot.defaultModelSelection === undefined ||
+            bot.defaultModelSelection === before.defaultModelSelection ||
+            (bot.defaultModelSelection != null &&
+              before.defaultModelSelection != null &&
+              modelSelectionsEqual(bot.defaultModelSelection, before.defaultModelSelection))) &&
           bot.name === before.name &&
           bot.avatar === before.avatar &&
           (bot.avatarImage === undefined || bot.avatarImage === before.avatarImage) &&
@@ -487,20 +493,27 @@ function checkBotProfiles(
   return Effect.fail(new ServerSettingsError({ settingsPath, operation: "bot-profiles-changed" }));
 }
 
-// Older clients replace the entire list without echoing photo fields. Match by id,
+// Older clients replace the entire list without echoing newer fields. Match by id,
 // since a single save can also reorder, insert or delete Bots. Explicit null clears.
 function applySettingsPatch(current: ServerSettings, patch: ServerSettingsPatch): ServerSettings {
   if (!patch.botProfiles || !current.botProfiles?.length) {
     return applyServerSettingsPatch(current, patch);
   }
-  const images = new Map(current.botProfiles.map(({ id, avatarImage }) => [id, avatarImage]));
+  const previous = new Map(current.botProfiles.map((bot) => [bot.id, bot]));
   return applyServerSettingsPatch(current, {
     ...patch,
     botProfiles: patch.botProfiles.map((bot) => {
-      const avatarImage = images.get(bot.id);
-      return bot.avatarImage === undefined && avatarImage !== undefined
-        ? { ...bot, avatarImage }
-        : bot;
+      const before = previous.get(bot.id);
+      if (!before) return bot;
+      return {
+        ...bot,
+        ...(bot.avatarImage === undefined && before.avatarImage !== undefined
+          ? { avatarImage: before.avatarImage }
+          : {}),
+        ...(bot.defaultModelSelection === undefined && before.defaultModelSelection !== undefined
+          ? { defaultModelSelection: before.defaultModelSelection }
+          : {}),
+      };
     }),
   });
 }

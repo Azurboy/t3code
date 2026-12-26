@@ -1,10 +1,19 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_LIMITS,
   type BotProfile,
   type BotSelection,
   isBotAvatarImage,
 } from "@t3tools/contracts/bots";
+import {
+  isManagedDriverAllowed,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/orca/botSearch";
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
 import { isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
@@ -14,6 +23,7 @@ import type { EnvironmentProject } from "./state/models.ts";
 import { findProjectByPath, isScratchProject } from "./state/projects.ts";
 
 export { BOT_LIMITS, isBotAvatarImage };
+export { botModelOptionAllowed } from "@t3tools/shared/bots";
 export const DEFAULT_BOT_AVATAR = "🤖";
 export const BOT_AVATAR_EMOJIS = [
   "🤖",
@@ -188,10 +198,80 @@ export function resolveBotFolderPath(input: {
   return { kind: "existing", projectId: project.id } as const;
 }
 
+export function botChatDefaultModel(
+  host:
+    | {
+        readonly botModelDefaults?: boolean;
+        readonly settings: Pick<ServerSettings, "botProfiles">;
+      }
+    | null
+    | undefined,
+  environmentId: EnvironmentId,
+  chat: { readonly id: string; readonly environmentId: EnvironmentId } | undefined,
+): ModelSelection | null {
+  if (!chat || chat.environmentId !== environmentId || !host?.botModelDefaults) return null;
+  return (
+    host.settings.botProfiles?.find((bot) => bot.id === chat.id)?.defaultModelSelection ?? null
+  );
+}
+
+// Picker rows query availability for every model in the same catalog.
+const availableBotSlugs = new WeakMap<ServerProvider["models"], ReadonlySet<string>>();
+
+/** A saved Bot must never fall through to another instance when its catalog changes. */
+export function botModelAvailable(
+  source:
+    | {
+        readonly providers: readonly ServerProvider[];
+        readonly settings: ServerSettings;
+        readonly managedPolicy?: ManagedPolicySummary | undefined;
+      }
+    | null
+    | undefined,
+  selection: ModelSelection,
+  projectId: ProjectId | null = null,
+  resolved?: ModelSelection,
+): boolean {
+  if (!source || (resolved && selection.instanceId !== resolved.instanceId)) return false;
+  const provider = source.providers.find((p) => p.instanceId === selection.instanceId);
+  if (
+    !provider ||
+    !provider.enabled ||
+    !provider.installed ||
+    provider.status === "disabled" ||
+    provider.status === "error" ||
+    !isProviderAvailable(provider) ||
+    provider.auth.status === "unauthenticated" ||
+    !resolveReportedProviderEnabled(source.settings, projectId, provider) ||
+    (isProviderDriverKind(provider.driver) &&
+      !isManagedDriverAllowed(source.managedPolicy, provider.driver))
+  )
+    return false;
+  const slug = resolveModelFavoriteSlug([provider], {
+    provider: selection.instanceId,
+    model: selection.model,
+  });
+  let slugs = availableBotSlugs.get(provider.models);
+  if (!slugs) {
+    slugs = new Set(provider.models.filter((model) => !model.isLegacy).map((model) => model.slug));
+    availableBotSlugs.set(provider.models, slugs);
+  }
+  return (
+    slugs.has(slug) &&
+    (!resolved ||
+      slug ===
+        resolveModelFavoriteSlug([provider], {
+          provider: resolved.instanceId,
+          model: resolved.model,
+        }))
+  );
+}
+
 export interface BotDraft {
   name: string;
   avatar: string;
   avatarImage?: string | null;
+  defaultModelSelection?: ModelSelection | null;
   prompt: string;
   skills: string;
   memory: string;
@@ -202,6 +282,7 @@ export function botDraft(bot?: BotProfile): BotDraft {
     name: bot?.name ?? "",
     avatar: bot?.avatar ?? DEFAULT_BOT_AVATAR,
     ...(bot?.avatarImage ? { avatarImage: bot.avatarImage } : {}),
+    ...(bot?.defaultModelSelection ? { defaultModelSelection: bot.defaultModelSelection } : {}),
     prompt: bot?.prompt ?? "",
     skills: bot?.skills.join(", ") ?? "",
     memory: bot?.memory ?? "",
@@ -301,12 +382,19 @@ export function saveBot(
   const error = botDraftError(profiles, draft, existing);
   if (error) throw new Error(error);
   const avatarImage = draft.avatarImage === undefined ? existing?.avatarImage : draft.avatarImage;
+  const defaultModelSelection =
+    draft.defaultModelSelection === undefined
+      ? existing?.defaultModelSelection
+      : draft.defaultModelSelection;
   const bot: BotProfile = {
     id: existing?.id ?? createId(),
     revision: (existing?.revision ?? 0) + 1,
     name: draft.name.trim(),
     avatar: draft.avatar.trim() || DEFAULT_BOT_AVATAR,
     ...(avatarImage || existing?.avatarImage ? { avatarImage: avatarImage ?? null } : {}),
+    ...(defaultModelSelection || existing?.defaultModelSelection
+      ? { defaultModelSelection: defaultModelSelection ?? null }
+      : {}),
     prompt: draft.prompt.trim(),
     memory: draft.memory.trim(),
     skills: skillNames(draft.skills),

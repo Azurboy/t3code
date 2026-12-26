@@ -135,8 +135,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.equal(unversioned.operation, "bot-profiles-changed");
       const avatarImage = "data:image/jpeg;base64,/9j/4AAEQUH/2Q==";
+      const defaultModelSelection = createModelSelection(
+        ProviderInstanceId.make("custom-codex"),
+        "custom-model",
+        [
+          { id: "reasoningEffort", value: "high" },
+          { id: "fastMode", value: false },
+        ],
+      );
       const update = {
-        botProfiles: [{ ...configured, revision: 2, avatarImage }],
+        botProfiles: [{ ...configured, revision: 2, avatarImage, defaultModelSelection }],
         botProfilesBase: base,
       };
       yield* service.updateSettings(update);
@@ -155,12 +163,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         }),
       );
       assert.equal(stripped.operation, "bot-profiles-changed");
+      const changedAgent = yield* Effect.flip(
+        service.updateSettings({
+          botProfiles: [{ ...configured, revision: 2, defaultModelSelection: null }],
+          botProfilesBase: imageBase,
+        }),
+      );
+      assert.equal(changedAgent.operation, "bot-profiles-changed");
+      const changedOptions = yield* Effect.flip(
+        service.updateSettings({
+          botProfiles: [
+            {
+              ...configured,
+              revision: 2,
+              defaultModelSelection: {
+                ...defaultModelSelection,
+                options: [{ id: "reasoningEffort", value: "low" }],
+              },
+            },
+          ],
+          botProfilesBase: imageBase,
+        }),
+      );
+      assert.equal(changedOptions.operation, "bot-profiles-changed");
       const echoed = yield* service.updateSettings({
         botProfiles: [{ ...configured, revision: 2 }],
         botProfilesBase: imageBase,
       });
       assert.deepEqual(echoed.botProfiles, update.botProfiles);
-      // Legacy clients can edit another field without knowing about photos.
+      // Legacy clients can edit another field without knowing about photos or agent defaults.
       yield* service.updateSettings({
         botProfiles: [{ ...bot, revision: 3 }],
         botProfilesBase: imageBase,
@@ -168,13 +199,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const cleared = yield* decodeServerSettingsJson(
         yield* fs.readFileString(config.settingsPath),
       );
-      assert.deepEqual(cleared.botProfiles, [{ ...bot, revision: 3, avatarImage }]);
+      assert.deepEqual(cleared.botProfiles, [
+        { ...bot, revision: 3, avatarImage, defaultModelSelection },
+      ]);
       yield* service.updateSettings({
-        botProfiles: [{ ...bot, revision: 4, avatarImage: null }],
+        botProfiles: [{ ...bot, revision: 4, avatarImage: null, defaultModelSelection: null }],
         botProfilesBase: [{ botId: "review", botRevision: 3 }],
       });
       assert.deepEqual((yield* service.getSettings).botProfiles, [
-        { ...bot, revision: 4, avatarImage: null },
+        { ...bot, revision: 4, avatarImage: null, defaultModelSelection: null },
       ]);
       yield* service.updateSettings({
         botProfiles: [],

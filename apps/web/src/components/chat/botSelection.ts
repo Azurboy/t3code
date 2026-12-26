@@ -70,6 +70,10 @@ export function isCurrentBot(
   return selectedProfile(selection, environmentId, profiles) !== undefined;
 }
 
+export const BOT_MODEL_UNAVAILABLE = msg(
+  "This bot’s model is unavailable. Choose another model to continue.",
+);
+
 export const BOT_NOT_AVAILABLE = msg(
   "The selected bot changed or is unavailable. Choose it again or remove it before sending.",
 );
@@ -89,7 +93,7 @@ export function useBotBanner(
     variant: current ? "info" : "warning",
     icon: createElement(BotAvatar, { bot: current ?? selection }),
     title: current ? m(msg`Ask ${{ name: selection.name }} on the next message`) : selection.name,
-    description: current ? undefined : m(BOT_NOT_AVAILABLE),
+    description: current ? current.defaultModelSelection?.model : m(BOT_NOT_AVAILABLE),
     dismissLabel: m(msg("Remove bot from this message")),
     onDismiss: () => {
       cancelHeldComposerSend(key);

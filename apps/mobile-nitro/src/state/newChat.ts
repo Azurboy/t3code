@@ -302,10 +302,13 @@ export function beginNewChatFromPullRequest(input: {
 export function beginNewBotChat(
   projectRef: ScopedProjectRef,
   botSelection: Required<BotSelection>,
+  defaultModelSelection?: ModelSelection | null,
 ): void {
   const draft = { ...freshDraft(), ...projectRef };
-  // Pin the chosen project before the first render, even if it disappears during navigation.
-  setNewChatTarget(draft, { attachments: [] });
+  // Pin the chosen project and model before the first render, including in the persisted draft.
+  const picks = defaultModelSelection ? { modelSelection: defaultModelSelection } : {};
+  if (defaultModelSelection) appAtomRegistry.set(composerSettingsAtom(draft), picks);
+  setNewChatTarget(draft, { ...picks, attachments: [] });
   setComposerBot(`${draft.environmentId}:${draft.threadId}`, botSelection);
   appAtomRegistry.set(newChatDraftAtom, draft);
 }
@@ -520,7 +523,11 @@ export async function startNewChat(input: {
   });
   // The last pick can belong to another draft than the one sent.
   const picked = settings.modelSelection;
-  if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
+  if (
+    picked &&
+    !input.botSelection?.botChat &&
+    !(lastModel && modelSelectionsEqual(lastModel, picked))
+  ) {
     void savePreferences({ lastModelSelection: picked });
   }
   if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {

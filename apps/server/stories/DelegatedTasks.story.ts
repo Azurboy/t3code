@@ -6,6 +6,7 @@ import {
   ProjectId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
@@ -179,7 +180,13 @@ describe("Spec: Delegated Completion Delivery", () => {
 
   it.effect("refreshes the Bot on a queued follow-up and fails closed after removal", () => {
     const home = Thread.ref("edited");
-    const revised = { ...bot, revision: 3, prompt: "CHECK_DESIGN", memory: "Check the scope." };
+    const revised = {
+      ...bot,
+      revision: 3,
+      prompt: "CHECK_DESIGN",
+      memory: "Check the scope.",
+      defaultModelSelection: { instanceId: ProviderInstanceId.make("other"), model: "future" },
+    };
     return withBot(
       Story.when(startChat("edited")),
       Story.turnStarts(home, /LOOK_FOR_COUNTEREXAMPLES/),
@@ -192,6 +199,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(
         home,
         /^(?![\s\S]*(?:LOOK_FOR_COUNTEREXAMPLES|Check the budget))[\s\S]*CHECK_DESIGN[\s\S]*Check the scope[\s\S]*Read this again/,
+        { model: "test-model" },
       ),
       Story.emit(Provider.turnCompleted(home)),
       Story.updateSettings({
@@ -388,6 +396,97 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.turnStarts(parent, "Ordinary message."),
         Story.emit(Provider.turnCompleted(parent)),
         Story.projection(parent, (p) => assert.isEmpty(p.subagents)),
+      );
+    },
+  );
+
+  it.effect(
+    "runs an @Bot with its own agent, preserves the parent and refuses a removed model",
+    () => {
+      const parent = Thread.ref("bot-default-agent");
+      const run = derive.run({ threadId: parent, ordinal: 1 });
+      const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${run}`) });
+      const instanceId = ProviderInstanceId.make("reviewer");
+      const preferred = {
+        instanceId,
+        model: "review-model",
+        options: [{ id: "effort", value: "high" }],
+      };
+      const reviewer = {
+        ...bot,
+        defaultModelSelection: {
+          ...preferred,
+          options: [
+            ...preferred.options,
+            { id: "_t3/session-mode", value: "bypass" },
+            { id: "agent", value: "build" },
+          ],
+        },
+      };
+      const configured = Story.make({
+        name: "bot-default-agent",
+        settings: { botProfiles: [reviewer] },
+        providers: { codex: {}, reviewer: { driver: "claudeAgent" } },
+        providerSnapshots: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-09-13T00:00:00.000Z",
+            models: [
+              { slug: preferred.model, name: "Review", isCustom: false, capabilities: null },
+            ],
+            skills: [],
+            slashCommands: [],
+            supportedRuntimeModes: ["approval-required"],
+          },
+        ],
+      });
+      const removed = {
+        ...bot,
+        revision: 3,
+        defaultModelSelection: { ...preferred, model: "removed-model" },
+      };
+      return configured(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "Review this.", { context })),
+        Story.turnStarts(child, /LOOK_FOR_COUNTEREXAMPLES/, {
+          provider: configured.providers.reviewer,
+          model: preferred.model,
+        }),
+        Story.projection(child, (p) => {
+          assert.deepEqual(p.thread.modelSelection, preferred);
+          assert.equal(p.thread.runtimeMode, "approval-required");
+        }),
+        Story.emit(Provider.assistantMessage(child, "Review complete.")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /Review complete/, {
+          provider: configured.providers.codex,
+          model: "test-model",
+        }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.updateSettings({
+          botProfiles: [removed],
+          botProfilesBase: [{ botId: bot.id, botRevision: bot.revision }],
+        }),
+        Story.when(
+          Thread.send(parent, "Another review.", {
+            context: { ...context, botRevision: removed.revision },
+          }),
+        ),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.runs.at(-1)?.status, "failed");
+          assert.isTrue(
+            p.turnItems.some(
+              (item) => item.type === "error" && item.title === "Bot model unavailable",
+            ),
+          );
+        }),
       );
     },
   );

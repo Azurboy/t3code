@@ -469,6 +469,7 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig,
     selectedProjectDraft.modelSelection ?? null,
     selectedProject?.id ?? null,
+    selectedProjectDraft.botSelection,
   );
   const projectDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
@@ -840,6 +841,7 @@ export function NewTaskFlowProvider(
         selectedEnvironmentServerConfig,
         draft.modelSelection ?? null,
         selectedProject.id,
+        draft.botSelection,
       ) ?? selectedModel;
     if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
       return null;

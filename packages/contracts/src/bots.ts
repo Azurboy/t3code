@@ -3,6 +3,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 export const BOT_LIMITS = {
   profiles: 64,
@@ -64,6 +65,8 @@ export const BotProfile = Schema.Struct({
   revision: BotRevision,
   /** @deprecated Kept only to round-trip untouched profiles to older hosts. Chats select their own project. */
   defaultProjectId: Schema.optionalKey(ProjectId),
+  /** Only seeds new conversations and delegations. Older clients omit it, null clears it. */
+  defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   name: TrimmedNonEmptyString.check(
     Schema.isMaxLength(BOT_LIMITS.name),
     Schema.isPattern(/^[^\r\n]+$/),

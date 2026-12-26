@@ -1830,6 +1830,109 @@ async function botViewport(width = 1240, height = 820) {
   };
 }
 
+function withBotModelOptions(provider: typeof CODEX_PROVIDER) {
+  return {
+    ...provider,
+    models: provider.models.map((model) => ({
+      ...model,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            type: "select",
+            label: "Reasoning effort",
+            currentValue: "low",
+            options: [
+              { id: "low", label: "Low", isDefault: true },
+              { id: "high", label: "High" },
+            ],
+          },
+          {
+            id: "permission",
+            role: "mode",
+            type: "select",
+            label: "Permission mode",
+            options: [{ id: "full", label: "Full permissions" }],
+          },
+        ],
+      },
+    })),
+  };
+}
+
+function installBotPickerEnvironment(name: string) {
+  const bot = {
+    ...homeReviewer,
+    defaultModelSelection: { instanceId: "gone", model: "retired-model" },
+  };
+  return installFakeEnvironment([threadWithHistory(name, 1)], {
+    providers: [withBotModelOptions(CODEX_PROVIDER), CLAUDE_PROVIDER],
+    settings: { botProfiles: [bot] },
+    botChats: true,
+    configureHost: (_id, config) => ({ ...config, botModelDefaults: true }),
+  });
+}
+
+it("bot defaults preserve the model and effort across template changes without exposing permission modes", async () => {
+  await using _view = await botViewport();
+  using _fake = installBotPickerEnvironment("bot-picker");
+  const edits: ServerSettingsPatch[] = [];
+  using _settings = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) => {
+      edits.push(patch);
+      return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] });
+    },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/bot-picker`);
+  await page.getByRole("button", { name: "New bot", exact: true }).click();
+  const group = page.getByRole("group", { name: "Default agent", exact: true });
+  const trigger = group.getByRole("button", { name: "Default agent", exact: true });
+  await expect.element(trigger).toHaveTextContent("Use thread defaults");
+  await trigger.click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.5");
+  await userEvent.keyboard("{Enter}");
+  await group.getByRole("button", { name: "Low", exact: true }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: /^High/ })).toBeVisible();
+  await expect.element(page.getByText("Permission mode")).not.toBeInTheDocument();
+  await page.getByRole("menuitemradio", { name: /^High/ }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(group.getByRole("button", { name: "High", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Independent reviewer" }).click();
+  await page.getByRole("button", { name: "Create bot" }).click();
+  await vi.waitFor(() => expect(edits).toHaveLength(1));
+  expect(edits[0]?.botProfiles?.[1]?.defaultModelSelection).toEqual({
+    instanceId: "codex",
+    model: "gpt-5.5",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  });
+});
+
+it("bot defaults retain a missing model until the user resets it from a phone", async () => {
+  await using _view = await botViewport(390, 844);
+  using _fake = installBotPickerEnvironment("bot-picker-reset");
+  const edits: ServerSettingsPatch[] = [];
+  using _settings = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) => {
+      edits.push(patch);
+      return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] });
+    },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/bot-picker-reset`);
+  await page.getByRole("button", { name: "Toggle main sidebar", exact: true }).first().click();
+  await page.getByRole("button", { name: "Edit Reviewer", exact: true }).click();
+  const group = page.getByRole("group", { name: "Default agent", exact: true });
+  await expect.element(group.getByText("retired-model (Unavailable)")).toBeVisible();
+  await group.getByRole("button", { name: "Use thread defaults", exact: true }).click();
+  await expect
+    .element(group.getByRole("button", { name: "Default agent", exact: true }))
+    .toHaveTextContent("Use thread defaults");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await vi.waitFor(() => expect(edits).toHaveLength(1));
+  expect(edits[0]?.botProfiles?.[0]?.defaultModelSelection).toBeNull();
+});
+
 it("bot choices are explicit, scoped to one send and don't copy the profile into chat", async () => {
   await using _viewport = await botViewport();
   const writer = { ...homeReviewer, id: "writer", name: "Writer" };
@@ -1850,6 +1953,7 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await page.getByRole("button", { name: "New bot" }).click();
+  await expect.element(page.getByRole("group", { name: "Default agent" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Avatar", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "🎨", exact: true }).click();
@@ -2027,7 +2131,20 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
     scratchWorkspaceRoot: "/workspace/bot-scratch",
     botChats: true,
     acceptCommands: true,
-    settings: { botProfiles: [homeReviewer] },
+    configureHost: (_, config) => ({ ...config, botModelDefaults: true }),
+    providers: [CODEX_PROVIDER, withBotModelOptions(CLAUDE_PROVIDER)],
+    settings: {
+      botProfiles: [
+        {
+          ...homeReviewer,
+          defaultModelSelection: {
+            instanceId: CLAUDE,
+            model: "claude-opus-4-6",
+            options: [{ id: "reasoningEffort", value: "high" }],
+          },
+        },
+      ],
+    },
   });
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -2067,6 +2184,9 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   const home = page.getByRole("button", { name: "Open Reviewer’s home chat" });
   await home.click();
   await expect.element(page.getByText("Home chat", { exact: true }).last()).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /Claude Opus 4\.6, .*High/i }))
+    .toBeVisible();
   const homePath = app.router.state.location.pathname;
   expect(homePath).not.toBe(`/draft/${draftId}`);
   const homeId = DraftId.make(homePath.slice("/draft/".length));
@@ -2097,6 +2217,11 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.projectId).toBe(projectId);
+  expect(launch.calls[0]?.modelSelection).toMatchObject({
+    instanceId: CLAUDE,
+    model: "claude-opus-4-6",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  });
   expect(launch.calls[0]?.initialMessage).toMatchObject({
     text: "Review this in isolation",
     context: { botId: homeReviewer.id, botRevision: homeReviewer.revision, botChat: "chat" },
@@ -2157,7 +2282,8 @@ it("bot chat registers an existing host folder without changing the role", async
 
 it("bot chats with the same name keep their own project when switching threads or starting a draft", async () => {
   await using _viewport = await botViewport();
-  const designer = { ...homeReviewer, id: "designer", name: "Designer" };
+  const defaultModelSelection = { instanceId: CLAUDE, model: "claude-opus-4-6" };
+  const designer = { ...homeReviewer, id: "designer", name: "Designer", defaultModelSelection };
   const clip = { id: ProjectId.make("clip"), title: "Clip" };
   const lab = { id: ProjectId.make("audio-lab"), title: "Audio Lab" };
   const chat = (projectId: ProjectId) => ({
@@ -2174,7 +2300,12 @@ it("bot chats with the same name keep their own project when switching threads o
     botChats: true,
     extraProjects: [clip, lab, { id: ProjectId.make("scratch-temp"), title: "scratch-temp" }],
     scratchWorkspaceRoot: "/workspace/scratch-temp",
-    settings: { botProfiles: [designer] },
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+    configureHost: (_, config) => ({ ...config, botModelDefaults: true }),
+    settings: {
+      botProfiles: [designer],
+      defaultModelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.5" },
+    },
   });
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -2184,6 +2315,8 @@ it("bot chats with the same name keep their own project when switching threads o
   const threadPath = `/${ENVIRONMENT_ID}/${clipChat.id}`;
   await using app = await openApp(threadPath);
   await expect.element(page.getByText(`Answer 0 for ${clipChat.id}.`)).toBeVisible();
+  // Editing the Bot's preferred agent never retargets a conversation already in progress.
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   const chats = page.getByRole("group", { name: "Chats with Designer" });
   const designerRow = page.getByRole("button", { name: "Designer", exact: true });
   await designerRow.click();
@@ -2205,6 +2338,9 @@ it("bot chats with the same name keep their own project when switching threads o
   expect(app.router.state.location.pathname).toBe(threadPath);
   await page.getByRole("option", { name: /Clip/ }).click();
   await expect.element(page.getByText("/workspace/Clip", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Claude Opus 4.6", exact: true }))
+    .toBeVisible();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   expect(editor.element().textContent?.trim()).toBe("");
@@ -2221,10 +2357,69 @@ it("bot chats with the same name keep their own project when switching threads o
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]).toMatchObject({
     projectId: lab.id,
+    modelSelection: defaultModelSelection,
     initialMessage: {
       text: "Review this layout",
       context: { botId: designer.id, botChat: "chat" },
     },
+  });
+  launch.release();
+});
+
+it("bot drafts block an unavailable agent until explicitly changed, and the override survives a folder change", async () => {
+  await using _viewport = await botViewport();
+  const thread = threadWithHistory("agent-override", 1);
+  const clip = { id: ProjectId.make("agent-clip"), title: "Clip" };
+  const lab = { id: ProjectId.make("agent-lab"), title: "Lab" };
+  const reviewer = {
+    ...homeReviewer,
+    defaultModelSelection: { instanceId: "deleted-instance", model: "deleted-model" },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    botChats: true,
+    acceptCommands: true,
+    extraProjects: [clip, lab],
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+    configureHost: (_, config) => ({ ...config, botModelDefaults: true }),
+    settings: {
+      botProfiles: [reviewer],
+      fallbackModelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.4" },
+    },
+  });
+  using _workspace = mockBotWorkspace();
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.interrupt,
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByLabelText("Start a chat with Reviewer", { exact: true }).click();
+  await page.getByRole("option", { name: /Clip/ }).click();
+  const warning = page.getByText(
+    "This bot’s model is unavailable. Choose another model to continue.",
+    { exact: true },
+  );
+  await expect.element(warning).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Keep my draft");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("Keep my draft");
+  expect(launch.calls).toHaveLength(0);
+  await userEvent.click(document.querySelector<HTMLElement>("[data-chat-provider-model-picker]")!);
+  await userEvent.type(page.getByPlaceholder("Search models..."), "Claude Opus 4.6");
+  await page.getByRole("option", { name: /Claude Opus 4.6/ }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(warning).not.toBeInTheDocument();
+  await page.getByLabelText("Change working folder for this chat").click();
+  await page.getByRole("option", { name: /Lab/ }).click();
+  await expect.element(page.getByText("/workspace/Lab", { exact: true })).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]).toMatchObject({
+    projectId: lab.id,
+    modelSelection: { instanceId: CLAUDE, model: "claude-opus-4-6" },
+    initialMessage: { text: "Keep my draft", context: { botId: reviewer.id } },
   });
   launch.release();
 });
@@ -2241,6 +2436,15 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
             ...config,
             botChats: true,
             botAvatarImages: true,
+            botModelDefaults: true,
+            providers: config.providers.map((provider) => ({
+              ...provider,
+              models: provider.models.map((model) => ({
+                ...model,
+                slug: "remote-" + model.slug,
+                name: "Remote " + model.name,
+              })),
+            })),
             settings: { ...config.settings, botProfiles: [] },
           }
         : config,
@@ -2294,12 +2498,23 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
   expect(context.getImageData(1, 1, 1, 1).data[0]).toBeGreaterThan(240);
   preview.dispatchEvent(new Event("error"));
   await expect.element(avatar).toHaveTextContent("🤖");
+  await page.getByRole("button", { name: "Default agent", exact: true }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "Remote GPT-5.5");
+  await userEvent.keyboard("{Enter}");
   await page.getByLabelText("Name", { exact: true }).fill("Designer");
   await page.getByRole("button", { name: "Create bot" }).click();
   await vi.waitFor(() => expect(edits).toHaveLength(1));
   expect(edits[0]).toMatchObject({
     host: other,
-    patch: { botProfiles: [{ name: "Designer", avatarImage: preview.src }] },
+    patch: {
+      botProfiles: [
+        {
+          name: "Designer",
+          avatarImage: preview.src,
+          defaultModelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "remote-gpt-5.5" },
+        },
+      ],
+    },
   });
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Unsent local prompt");

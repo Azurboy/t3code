@@ -5,6 +5,7 @@ import { pickBotAvatarPhoto } from "../../lib/botAvatarPhoto";
 import { uuidv4 } from "../../lib/uuid";
 import {
   botMemoryPrefix,
+  botModelAvailable,
   botDraft,
   availableBotWorkspaces,
   botDraftError,
@@ -24,6 +25,8 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { BotAvatar } from "../../components/ui/BotAvatar";
 import { BotAvatarField } from "./BotAvatarField";
+import { BotModelPickerPage } from "./ThreadSettingsSheet";
+import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
@@ -70,21 +73,38 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
   const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
     props.createOnly ? { draft: botDraft() } : null,
   );
+  const [pickingModel, setPickingModel] = useState(false);
+  const modelConfig = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => (editor && config?.botModelDefaults ? config : null),
+  );
+  const agent = editor?.draft.defaultModelSelection ?? null;
+  const modelUnavailable = !!modelConfig && !!agent && !botModelAvailable(modelConfig, agent);
+  const invalidModelChange = modelUnavailable && agent !== editor?.existing?.defaultModelSelection;
+  const models = buildModelOptions(modelConfig, agent, undefined, null);
+  const picked =
+    agent &&
+    models.find(
+      (model) =>
+        model.selection.instanceId === agent.instanceId && model.selection.model === agent.model,
+    );
   const [operation, setOperation] = useState<"save" | "photo" | null>(null);
   const busy = operation !== null;
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
   const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
-  const warning = unsupportedPhoto
-    ? m(msg("This server does not support image uploads."))
-    : problem === "duplicate"
-      ? m(msg("A Bot already has this name."))
-      : problem === "limit"
-        ? m(msg("Check the field lengths and number of skills."))
-        : problem === "conflict"
-          ? m(msg("Bot changed or unavailable. Select it again or remove it."))
-          : null;
+  const warning = modelUnavailable
+    ? m(msg("Model unavailable"))
+    : unsupportedPhoto
+      ? m(msg("This server does not support image uploads."))
+      : problem === "duplicate"
+        ? m(msg("A Bot already has this name."))
+        : problem === "limit"
+          ? m(msg("Check the field lengths and number of skills."))
+          : problem === "conflict"
+            ? m(msg("Bot changed or unavailable. Select it again or remove it."))
+            : null;
   const openEditor = (draft: BotDraft, existing?: BotProfile) => {
     setError(null);
     setEditor(existing ? { draft, existing } : { draft });
@@ -138,7 +158,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
     return true;
   };
   const submit = async (remove: boolean) => {
-    if (!remove && unsupportedPhoto) return;
+    if (!remove && (unsupportedPhoto || invalidModelChange)) return;
     if (!editor || inFlight.current || !writable || busy) return;
     inFlight.current = true;
     setOperation("save");
@@ -188,6 +208,33 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
       title={editor ? (editing ? m(msg("Edit Bot")) : m(msg("New Bot"))) : m(msg("Bots"))}
       onClose={props.onClose}
       dismissDisabled={busy}
+      pages={
+        pickingModel && modelConfig
+          ? [
+              {
+                key: "agent",
+                title: m(msg("Default agent")),
+                onBack: () => setPickingModel(false),
+                confirm: { label: m(msg("Done")), onPress: () => setPickingModel(false) },
+                children: (
+                  <BotModelPickerPage
+                    environmentId={props.environmentId}
+                    providerGroups={groupByProvider(
+                      models.filter(
+                        (model) =>
+                          !model.isUnavailable &&
+                          !model.isRetired &&
+                          botModelAvailable(modelConfig, model.selection),
+                      ),
+                    )}
+                    selection={agent}
+                    onChange={(model) => update("defaultModelSelection", model)}
+                  />
+                ),
+              },
+            ]
+          : []
+      }
     >
       <ScrollView
         key={editor ? "edit" : (homeBot?.id ?? "list")}
@@ -226,6 +273,32 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
                     autoCapitalize="none"
                   />
                 )}
+                {field.key === "avatar" && modelConfig ? (
+                  <>
+                    <Text className="mt-2.5 font-t3-medium text-sm text-foreground-muted">
+                      {m(msg("Default agent"))}
+                    </Text>
+                    <View className="flex-row flex-wrap items-center gap-1.5">
+                      <Chip
+                        label={
+                          agent
+                            ? `${picked?.providerLabel ?? agent.instanceId} · ${picked?.shortName ?? picked?.label ?? agent.model}`
+                            : m(msg("Use thread defaults"))
+                        }
+                        trailingIcon="chevron.right"
+                        disabled={busy}
+                        onPress={() => setPickingModel(true)}
+                      />
+                      {agent ? (
+                        <Chip
+                          label={m(msg("Use thread defaults"))}
+                          disabled={busy}
+                          onPress={() => update("defaultModelSelection", null)}
+                        />
+                      ) : null}
+                    </View>
+                  </>
+                ) : null}
               </View>
             ))}
             {ruleProject ? (
@@ -258,7 +331,9 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
               tone="primary"
               fullWidth
               loading={operation === "save"}
-              disabled={problem !== null || !writable || unsupportedPhoto || busy}
+              disabled={
+                problem !== null || !writable || unsupportedPhoto || invalidModelChange || busy
+              }
               onPress={() => void submit(false)}
             />
             <Button

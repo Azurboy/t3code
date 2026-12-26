@@ -2386,6 +2386,8 @@
   "5a12c143f6b044ea": "Seine Anweisungen, Skills und Erinnerungen werden von diesem Computer entfernt.",
   "42c7429b70e5d8bc": "Bots konnten nicht gespeichert werden. Versuche es erneut.",
   "27f32f1c36a59e73": "Bot bearbeiten",
+  "f70ac49c6f28e04b": "Standardagent",
+  "f277aa48ceda4cc6": "Thread-Standards verwenden",
   "3a1e3ea77940f516": "Neuer Bot",
   "25cd29c499e7eebb": ["Regel für ", ["project"], " hinzufügen"],
   "faa4a880012c3fcf": "Nicht markierte Regeln gelten für alle Projekte. Gib niemals Geheimnisse ein.",

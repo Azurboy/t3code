@@ -109,6 +109,7 @@ export function BotFolder(
               beginNewBotChat(
                 { environmentId, projectId },
                 { botId, botRevision: bot.revision, botChat: "chat" },
+                bot.defaultModelSelection,
               );
               openNewChatWithDraft();
             }}

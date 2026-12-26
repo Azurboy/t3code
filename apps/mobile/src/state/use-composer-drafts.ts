@@ -2346,12 +2346,13 @@ export function removeComposerDraftsForEnvironment(
 export function newBotDraft(
   environmentId: EnvironmentId,
   projectId: ProjectId,
-  bot: Pick<BotProfile, "id" | "revision">,
+  bot: Pick<BotProfile, "id" | "revision" | "defaultModelSelection">,
   botChat: BotChatKind,
 ) {
   const draftId = createNewTaskDraft({ environmentId, projectId });
   updateComposerDraftSettings(draftId, {
     botSelection: { botId: bot.id, botRevision: bot.revision, botChat },
+    ...(bot.defaultModelSelection ? { modelSelection: bot.defaultModelSelection } : {}),
   });
   return { environmentId, projectId, draftId };
 }
@@ -2397,7 +2398,8 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, botSelection, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, botSelection, modelSelection, ...retained } =
+      normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
@@ -2425,7 +2427,11 @@ export function retargetNewTaskDraft(
       ...current,
       [draftKey]: {
         ...retained,
-        // A profile id and revision are meaningful only on the machine that issued them.
+        // Bot ids and their provider instances are local to the machine that issued them.
+        ...(modelSelection &&
+        (!botSelection?.botChat || stamp?.environmentId === project.environmentId)
+          ? { modelSelection }
+          : {}),
         ...(botSelection && stamp?.environmentId === project.environmentId ? { botSelection } : {}),
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
         attachments,

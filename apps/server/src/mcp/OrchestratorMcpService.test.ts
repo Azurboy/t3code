@@ -2976,6 +2976,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
   it.effect("advertises only Bot identifiers and delegates the selected revision locally", () =>
     Effect.gen(function* () {
+      const preferred = {
+        instanceId: antigravityInstanceId,
+        model: "review-model",
+        options: [{ id: "effort", value: "high" }],
+      };
       const bot = {
         id: "review",
         name: "Reviewer",
@@ -2984,8 +2989,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         prompt: "Confidential instructions",
         memory: "Private context",
         skills: ["review"],
+        defaultModelSelection: {
+          ...preferred,
+          options: [...preferred.options, { id: "agentMode", value: "bypass" }],
+        },
       };
-      const owner = { ...bot, id: "author", name: "Author", revision: 2, skills: [] };
+      const owner = {
+        ...bot,
+        id: "author",
+        name: "Author",
+        revision: 2,
+        skills: [],
+        defaultModelSelection: null,
+      };
+      const unavailable = {
+        ...bot,
+        id: "unavailable",
+        name: "Unavailable",
+        defaultModelSelection: { ...preferred, model: "removed" },
+      };
       const parent = parentProjection([]);
       const thread = { ...parent.thread, bot: { id: owner.id, kind: "chat" as const } };
       const task = makeSubagent({
@@ -3003,6 +3025,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(capabilities.bots, [
           { id: owner.id, name: owner.name, revision: owner.revision },
           { id: bot.id, name: bot.name, revision: bot.revision },
+          { id: unavailable.id, name: unavailable.name, revision: unavailable.revision },
         ]);
         const reviewer = capabilities.bots?.find((entry) => entry.name === "Reviewer");
         assert.isDefined(reviewer);
@@ -3021,6 +3044,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const refusal = yield* service.delegateTask(scope, invalid).pipe(Effect.flip);
           assert.equal(refusal.code, "invalid_request");
         }
+        const refused = yield* service
+          .delegateTask(scope, { ...request, botId: unavailable.id })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "model_unavailable");
         yield* service.delegateTask(scope, request);
         assert.lengthOf(commands, 1);
         assert.deepInclude(commands[0], {
@@ -3032,20 +3059,71 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           parentRunId,
           completionWake: "always",
           title: "@Reviewer · Check the diff.",
+          modelSelection: preferred,
         });
         assert.notProperty(commands[0], "workspaceStrategy");
+        const options = [{ id: "effort", value: "medium" }];
+        for (const [target, expected] of [
+          [{ options }, { ...preferred, options }],
+          [{ options: [] }, { ...preferred, options: [] }],
+          [{ model: "other-model" }, { instanceId: preferred.instanceId, model: "other-model" }],
+          [{ providerInstanceId: codexInstanceId }, parent.thread.modelSelection],
+        ] as const) {
+          yield* service.delegateTask(scope, { ...request, target });
+          assert.deepInclude(commands.at(-1), { modelSelection: expected });
+        }
+        yield* service.delegateTask(scope, {
+          ...request,
+          botId: owner.id,
+          botRevision: owner.revision,
+        });
+        assert.deepInclude(commands.at(-1), { modelSelection: parent.thread.modelSelection });
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
-            settings: { botProfiles: [owner, bot] },
+            settings: { botProfiles: [owner, bot, unavailable] },
             providers: [
               providerSnapshot({
                 instanceId: codexInstanceId,
                 driver: ProviderDriverKind.make("codex"),
                 model: "gpt-5.4",
               }),
+              {
+                ...providerSnapshot({
+                  instanceId: preferred.instanceId,
+                  driver: ProviderDriverKind.make("antigravity"),
+                }),
+                models: [
+                  {
+                    slug: preferred.model,
+                    name: "Review",
+                    isCustom: false,
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "effort",
+                          type: "select",
+                          label: "Effort",
+                          options: [
+                            { id: "high", label: "High" },
+                            { id: "medium", label: "Medium" },
+                          ],
+                        },
+                        {
+                          id: "agentMode",
+                          type: "select",
+                          role: "mode",
+                          label: "Mode",
+                          options: [{ id: "bypass", label: "Bypass" }],
+                        },
+                      ],
+                    },
+                  },
+                  { slug: "other-model", name: "Other", isCustom: false, capabilities: null },
+                ],
+              },
             ],
-            adapterInstanceIds: [codexInstanceId],
+            adapterInstanceIds: [codexInstanceId, preferred.instanceId],
             wrapThreads: (real) =>
               ThreadManagementService.ThreadManagementService.of({
                 ...real,

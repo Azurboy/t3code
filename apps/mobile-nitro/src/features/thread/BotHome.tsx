@@ -66,6 +66,7 @@ export function BotHome(props: {
       beginNewBotChat(
         { environmentId, projectId: target },
         { botId: bot.id, botRevision: bot.revision, botChat },
+        bot.defaultModelSelection,
       );
       openNewChatWithDraft();
     });

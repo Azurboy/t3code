@@ -1488,30 +1488,45 @@ describe("mobile composer drafts", () => {
     const clip = { environmentId, projectId: ProjectId.make("clip") };
     const lab = { environmentId, projectId: ProjectId.make("lab") };
     const selection = { botId: "designer", botRevision: 2, botChat: "chat" } as const;
-    const bot = { id: selection.botId, revision: selection.botRevision };
+    const preset = {
+      instanceId: ProviderInstanceId.make("codex-secondary"),
+      model: "gpt-5.5",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const override = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" };
+    const bot = {
+      id: selection.botId,
+      revision: selection.botRevision,
+      defaultModelSelection: preset,
+    };
     const { draftId: first } = newBotDraft(environmentId, clip.projectId, bot, "chat");
     expect(getComposerDraftSnapshot(first)).toMatchObject({
       project: clip,
       botSelection: selection,
+      modelSelection: preset,
       text: "",
     });
     setComposerDraftText(first, "Review the timeline");
+    updateComposerDraftSettings(first, { modelSelection: override });
     const { draftId: second } = newBotDraft(environmentId, lab.projectId, bot, "chat");
     expect(getComposerDraftSnapshot(second)).toMatchObject({
       project: lab,
       botSelection: selection,
+      modelSelection: preset,
       text: "",
     });
     setComposerDraftText(second, "Review the controls");
     expect(getComposerDraftSnapshot(first)).toMatchObject({
       project: clip,
       botSelection: selection,
+      modelSelection: override,
       text: "Review the timeline",
     });
     clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
     expect(getComposerDraftSnapshot(second)).toMatchObject({
       project: lab,
       botSelection: selection,
+      modelSelection: preset,
       text: "Review the controls",
     });
   });
@@ -1522,14 +1537,17 @@ describe("mobile composer drafts", () => {
     const target = { environmentId, projectId: ProjectId.make("override") };
     const selection = { botId: "reviewer", botRevision: 2, botChat: "chat" } as const;
     const key = createNewTaskDraft(ref);
-    updateComposerDraftSettings(key, { botSelection: selection });
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    updateComposerDraftSettings(key, { botSelection: selection, modelSelection });
     retargetNewTaskDraft(key, target);
     expect(getComposerDraftSnapshot(key)).toMatchObject({
       project: target,
+      modelSelection,
       botSelection: selection,
     });
     retargetNewTaskDraft(key, { ...target, environmentId: EnvironmentId.make("remote") });
     expect(getComposerDraftSnapshot(key).botSelection).toBeUndefined();
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
   });
 
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {

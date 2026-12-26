@@ -478,6 +478,54 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
+it("keeps an unavailable Bot agent on the draft until the user chooses a replacement", async () => {
+  using screen = setup();
+  const project = screen.projects[0]!;
+  const fallback = { instanceId: "codex", model: "test-model" };
+  const preset = {
+    instanceId: "remote-claude",
+    model: "sonnet",
+    options: [{ id: "effort", value: "high" }],
+  };
+  mocks.serverConfig.mockReturnValue({
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: fallback },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const draftId = mocks.createDraft({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: "Review this layout",
+    botSelection: { botId: "designer", botRevision: 2, botChat: "chat" },
+    modelSelection: preset,
+  });
+  await screen.render(true, undefined, draftId);
+  expect(screen.current.selectedModel).toEqual(preset);
+  act(() => screen.current.setProject(screen.projects[1]!));
+  expect(screen.current.selectedModel).toEqual(preset);
+  act(() => screen.current.setSelectedModelKey("codex:test-model"));
+  expect(screen.current.selectedModel).toEqual(fallback);
+  expect(
+    screen.current.buildPendingTaskMessage({
+      commandId: "command-1",
+      messageId: "message-1",
+      threadId: "thread-1",
+      createdAt: "2026-10-26T00:00:00Z",
+    })?.modelSelection,
+  ).toEqual(fallback);
+});
+
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({

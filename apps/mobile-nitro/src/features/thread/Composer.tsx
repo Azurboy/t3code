@@ -1,4 +1,4 @@
-import { botSelectionForDraft } from "@t3tools/client-runtime/bots";
+import { botModelAvailable, botSelectionForDraft } from "@t3tools/client-runtime/bots";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotSelection } from "@t3tools/contracts/bots";
 import { openComposerBotsSheet } from "./ComposerBotsSheet.tsx";
@@ -932,7 +932,13 @@ export const Composer = memo(function Composer(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
-    connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+    connected &&
+    (isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId) ||
+      Boolean(
+        botSelection?.botChat &&
+        picks.draftSelection &&
+        !botModelAvailable(picks.config, picks.draftSelection, picks.projectId),
+      ));
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);

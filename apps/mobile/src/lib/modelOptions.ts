@@ -7,6 +7,7 @@ import {
 import { msg, type M, mSource } from "gt-react-native";
 
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { BotSelection } from "@t3tools/contracts/bots";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -251,8 +252,10 @@ export function resolveSelectableModelSelection(
   config: T3ServerConfig | null | undefined,
   selection: ModelSelection | null,
   projectId: ProjectId | null,
+  botSelection?: BotSelection,
 ): ModelSelection | null {
-  if (!selection || !config) {
+  // Keep a Bot draft on its chosen instance even after sign-out. The user can select a replacement.
+  if (!selection || !config || botSelection?.botChat) {
     return selection;
   }
   const provider = config.providers.find(

@@ -35,6 +35,7 @@ import {
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { botTaskPrompt } from "@t3tools/shared/bots";
 import { botTaskTitle } from "../mcp/firstLineTitle.ts";
+import { botMentionTarget } from "../mcp/delegatedTaskModels.ts";
 import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -1032,6 +1033,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
+      cwd: string | undefined,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1334,6 +1336,43 @@ export const layer: Layer.Layer<
           return;
         }
         if (!direct && !delegated) {
+          const preferred = bot.defaultModelSelection;
+          let modelSelection = run.modelSelection;
+          let runtimeMode = thread.runtimeMode;
+          if (preferred) {
+            const registry = Option.getOrUndefined(providerRegistry);
+            const instanceId = preferred.instanceId;
+            const enabled =
+              registry &&
+              (yield* threads.isProviderInstanceEnabledForProject({
+                projectId: thread.projectId,
+                instanceId,
+              }));
+            let target = enabled && botMentionTarget(preferred, yield* registry.getProviders, cwd);
+            if (enabled && !target) {
+              const providers = yield* registry.refreshInstance(instanceId);
+              const refreshed =
+                cwd === undefined
+                  ? providers
+                  : yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, modelsOnly: true });
+              target = botMentionTarget(preferred, refreshed, cwd);
+            }
+            if (!target) {
+              yield* settleStartFailure({
+                signal: "bot-model-unavailable",
+                title: "Bot model unavailable",
+                error: new Error(
+                  "Choose an available default agent for this Bot or clear its default, then send again.",
+                ),
+              });
+              return;
+            }
+            modelSelection = target.modelSelection;
+            runtimeMode = RuntimePolicy.providerRuntimeMode(
+              thread.runtimeMode,
+              target.supportedRuntimeModes,
+            );
+          }
           // The dispatch commits both the child and this local turn's settlement. Only the
           // child executes the request. Its result wakes the parent through normal delivery.
           const result = yield* threads
@@ -1349,8 +1388,8 @@ export const layer: Layer.Layer<
               botRevision: bot.revision,
               task: originalMessage.text.trim() || "Review the attached material.",
               title: botTaskTitle(bot.name, originalMessage.text),
-              modelSelection: run.modelSelection,
-              runtimeMode: thread.runtimeMode,
+              modelSelection,
+              runtimeMode,
               interactionMode: thread.interactionMode,
               completionWake: "always",
             })
@@ -4002,7 +4041,13 @@ export const layer: Layer.Layer<
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
             // Settling a turn a restart cut off, or moving to a compacted session, changes what a
             // start reads, so it starts again; each can happen once.
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(
+              input,
+              captureStartingRun,
+              admissionValid,
+              shared?.paths,
+              cwd,
+            );
             const startSettled = startAttempt.pipe(
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,

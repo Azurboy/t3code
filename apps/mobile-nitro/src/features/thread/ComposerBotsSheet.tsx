@@ -2,6 +2,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { BotHome } from "./BotHome.tsx";
 import {
   botDraft,
+  botModelAvailable,
   availableBotWorkspaces,
   botMemoryPrefix,
   botDraftError,
@@ -34,7 +35,9 @@ import { GroupedSection, GroupedRow } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm } from "../../ui/uikit.ts";
-import { FieldRow } from "../settings/controls.tsx";
+import { FieldRow, ValueRow } from "../settings/controls.tsx";
+import { ModelPickerContent } from "../modelPicker/ModelPicker.tsx";
+import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 
 type SheetInput = { readonly environmentId: EnvironmentId } & (
   | {
@@ -120,20 +123,32 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
   const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
     target.createOnly ? { draft: botDraft() } : null,
   );
+  const [modelQuery, setModelQuery] = useState<string | null>(null);
+  const modelConfig = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => (editor && config?.botModelDefaults ? config : null),
+  );
+  const agent = editor?.draft.defaultModelSelection ?? null;
+  const modelUnavailable = !!modelConfig && !!agent && !botModelAvailable(modelConfig, agent);
+  const invalidModelChange = modelUnavailable && agent !== editor?.existing?.defaultModelSelection;
+  const picked =
+    agent && findModelOption(modelConfig, buildModelOptions(modelConfig, agent, null), agent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
   const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
-  const warning = unsupportedPhoto
-    ? m(msg("This server does not support image uploads."))
-    : problem === "duplicate"
-      ? m(msg("A Bot already has this name."))
-      : problem === "limit"
-        ? m(msg("Check the field lengths and number of skills."))
-        : problem === "conflict"
-          ? m(msg("Bot changed or unavailable. Select it again or remove it."))
-          : null;
+  const warning = modelUnavailable
+    ? m(msg("Model unavailable"))
+    : unsupportedPhoto
+      ? m(msg("This server does not support image uploads."))
+      : problem === "duplicate"
+        ? m(msg("A Bot already has this name."))
+        : problem === "limit"
+          ? m(msg("Check the field lengths and number of skills."))
+          : problem === "conflict"
+            ? m(msg("Bot changed or unavailable. Select it again or remove it."))
+            : null;
   const openEditor = (draft: BotDraft, existing?: BotProfile) => {
     setError(null);
     setEditor(existing ? { draft, existing } : { draft });
@@ -198,7 +213,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     return true;
   };
   const submit = async (remove: boolean) => {
-    if (!remove && unsupportedPhoto) return;
+    if (!remove && (unsupportedPhoto || invalidModelChange)) return;
     if (!editor || inFlight.current || !writable || busy) return;
     if (
       remove &&
@@ -253,6 +268,42 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       } else if (saved) pick(saved);
     }
   };
+  if (modelConfig && modelQuery !== null) {
+    return (
+      <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingHorizontal: 12,
+            paddingVertical: 6,
+          }}
+        >
+          <View layout={{ flex: 1 }}>
+            <FieldRow
+              key={JSON.stringify([agent?.instanceId, agent?.model])}
+              defaultValue={modelQuery}
+              placeholder={m(msg("Find a model"))}
+              onChange={setModelQuery}
+            />
+          </View>
+          <Button compact tone="text" label={m(msg("Done"))} onPress={() => setModelQuery(null)} />
+        </View>
+        <ModelPickerContent
+          bot={{
+            kind: "bot",
+            environmentId: target.environmentId,
+            selection: agent,
+            query: modelQuery,
+            onSelectModel: (selection) => {
+              update("defaultModelSelection", selection);
+              setModelQuery("");
+            },
+          }}
+        />
+      </View>
+    );
+  }
   return (
     <ScrollPage
       key={editor ? "edit" : (homeBot?.id ?? "list")}
@@ -314,6 +365,28 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Unmarked rules apply across projects. Never include secrets."))}
           </Text>
+          {modelConfig ? (
+            <GroupedSection>
+              <ValueRow
+                label={m(msg("Default agent"))}
+                value={
+                  agent
+                    ? `${picked?.providerLabel ?? agent.instanceId} · ${picked?.shortName ?? agent.model}`
+                    : m(msg("Use thread defaults"))
+                }
+                chevron="right"
+                disabled={busy}
+                onPress={() => setModelQuery("")}
+              />
+              {agent ? (
+                <GroupedRow
+                  title={m(msg("Use thread defaults"))}
+                  disabled={busy}
+                  onPress={() => update("defaultModelSelection", null)}
+                />
+              ) : null}
+            </GroupedSection>
+          ) : null}
           {error || warning ? (
             <Text fontSize={14} color={theme.danger}>
               {error ?? warning ?? ""}
@@ -323,7 +396,9 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             label={target.createOnly || hasChats ? m(msg("Save")) : m(msg("Save and use"))}
             tone="primary"
             fullWidth
-            disabled={busy || problem !== null || !writable || unsupportedPhoto}
+            disabled={
+              busy || problem !== null || !writable || unsupportedPhoto || invalidModelChange
+            }
             onPress={() => void submit(false)}
           />
           <Button

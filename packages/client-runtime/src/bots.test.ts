@@ -1,5 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { BotProfiles } from "@t3tools/contracts/bots";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerProvider } from "@t3tools/contracts/server";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { botTaskPrompt } from "@t3tools/shared/bots";
@@ -10,8 +12,11 @@ import {
   BOT_AVATAR_EMOJIS,
   BOT_LIMITS,
   availableBotWorkspaces,
+  botChatDefaultModel,
   botDraft,
   botDraftError,
+  botModelAvailable,
+  botModelOptionAllowed,
   botFolderSections,
   botMemoryPrefix,
   botProfilesPatch,
@@ -30,6 +35,7 @@ const decodePatch = Schema.decodeSync(ServerSettingsPatch);
 const decodeMessage = Schema.decodeSync(OrchestrationMessageContext);
 
 const decodeProfiles = Schema.decodeSync(BotProfiles);
+const decodeProvider = Schema.decodeSync(ServerProvider);
 
 describe("Bot folders across machines", () => {
   const local = EnvironmentId.make("local");
@@ -175,6 +181,117 @@ describe("Bot workspaces", () => {
 });
 
 describe("Bot profiles", () => {
+  it("round-trips a default agent without adding it to the role or dropping it on legacy edits", () => {
+    const draft = { ...botDraft(), name: "Designer" };
+    const selection = {
+      instanceId: ProviderInstanceId.make("design-provider"),
+      model: "test-design-model",
+      options: [
+        { id: "effort", value: "high" },
+        { id: "fastMode", value: false },
+      ],
+    };
+    const profiles = decodeProfiles(
+      saveBot([], { ...draft, defaultModelSelection: selection }, undefined, () => "designer"),
+    );
+    const bot = profiles[0]!;
+    expect(botDraft(bot).defaultModelSelection).toEqual(selection);
+    const host = { botModelDefaults: true, settings: { botProfiles: profiles } };
+    const chat = { environmentId: EnvironmentId.make("mini"), id: bot.id };
+    expect(botChatDefaultModel(host, chat.environmentId, chat)).toEqual(selection);
+    expect(botChatDefaultModel(host, EnvironmentId.make("other"), chat)).toBeNull();
+    expect(
+      botChatDefaultModel({ ...host, botModelDefaults: false }, chat.environmentId, chat),
+    ).toBeNull();
+    expect(botChatDefaultModel(host, chat.environmentId, undefined)).toBeNull();
+    expect(botTaskPrompt(bot, "Review")).not.toMatch(/design-provider|test-design-model|fastMode/);
+    expect(saveBot(profiles, draft, bot)[0]?.defaultModelSelection).toEqual(selection);
+    const reset = saveBot(profiles, { ...draft, defaultModelSelection: null }, bot);
+    expect(decodePatch(botProfilesPatch(profiles, reset)).botProfiles?.[0]).toMatchObject({
+      defaultModelSelection: null,
+      revision: 2,
+    });
+    expect(saveBot([], draft, undefined, () => "normal")[0]).not.toHaveProperty(
+      "defaultModelSelection",
+    );
+  });
+
+  it("resolves the saved agent against the selected host, project and exact provider instance", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const selection = { instanceId, model: "design" };
+    const provider = decodeProvider({
+      instanceId,
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-03-17T19:12:28.000Z",
+      models: [
+        {
+          slug: "design-2",
+          name: "Design",
+          aliases: ["design"],
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+    });
+    const project = ProjectId.make("disabled");
+    const source = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: {
+          [project]: { providerInstances: { [instanceId]: { enabled: false } } },
+        },
+      },
+      providers: [provider],
+    };
+    expect(botModelAvailable(source, selection)).toBe(true);
+    expect(botModelAvailable(source, selection, null, { instanceId, model: "design-2" })).toBe(
+      true,
+    );
+    expect(botModelAvailable(source, selection, null, { ...selection, model: "substituted" })).toBe(
+      false,
+    );
+    expect(
+      botModelAvailable(source, selection, null, {
+        ...selection,
+        instanceId: ProviderInstanceId.make("another-account"),
+      }),
+    ).toBe(false);
+    expect(botModelAvailable(source, selection, project)).toBe(false);
+    expect(botModelAvailable(null, selection)).toBe(false);
+    expect(botModelAvailable(source, { ...selection, model: "gone" })).toBe(false);
+    expect(
+      botModelAvailable(source, {
+        ...selection,
+        instanceId: ProviderInstanceId.make("codex-other"),
+      }),
+    ).toBe(false);
+    expect(
+      botModelAvailable({ ...source, providers: [{ ...provider, installed: false }] }, selection),
+    ).toBe(false);
+    for (const state of [
+      { enabled: false },
+      { status: "disabled" },
+      { status: "error" },
+    ] as const) {
+      expect(
+        botModelAvailable({ ...source, providers: [{ ...provider, ...state }] }, selection),
+      ).toBe(false);
+    }
+    expect(
+      botModelAvailable(
+        { ...source, providers: [{ ...provider, availability: "unavailable" }] },
+        selection,
+      ),
+    ).toBe(false);
+    expect(botModelOptionAllowed({ id: "session", role: "mode" })).toBe(false);
+    expect(botModelOptionAllowed({ id: "fastMode" })).toBe(true);
+  });
+
   it("keeps the selected avatar across edits and only clears a photo on explicit reset", () => {
     expect(new Set(BOT_AVATAR_EMOJIS).size).toBe(BOT_AVATAR_EMOJIS.length);
     for (const emoji of BOT_AVATAR_EMOJIS)

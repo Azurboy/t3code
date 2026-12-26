@@ -1,5 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -90,13 +91,15 @@ vi.mock("./threads.ts", () => ({
       Atom.make(threadId === "sent" ? {} : null),
   },
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
-    threadId === "unsent"
-      ? unsentSettings
-      : threadId === "unpicked"
-        ? Atom.make({})
-        : threadId === "picked"
-          ? Atom.make({ modelSelection: lastUsed })
-          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+    threadId === "botPreset"
+      ? botSettings
+      : threadId === "unsent"
+        ? unsentSettings
+        : threadId === "unpicked"
+          ? Atom.make({})
+          : threadId === "picked"
+            ? Atom.make({ modelSelection: lastUsed })
+            : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -127,6 +130,8 @@ const lastUsed = {
   model: "fable",
   options: [{ id: "effort", value: "max" }],
 };
+const botSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const botPreset = { ...lastUsed, instanceId: ProviderInstanceId.make("custom-claude") };
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -202,12 +207,16 @@ it("starts a Bot chat on its host without reusing the current checkout or draft"
   drafts.setComposerDraftText(previousKey, "Keep this PR draft");
   const bot = { botId: "reviewer", botRevision: 3, botChat: "home" } as const;
   const ref = { environmentId: EnvironmentId.make("other"), projectId: ProjectId.make("scratch") };
-  beginNewBotChat(ref, bot);
+  beginNewBotChat(ref, bot, botPreset);
   const next = appAtomRegistry.get(newChatDraftAtom)!;
   expect(next).toMatchObject({ ...ref, workspaceMode: null });
   expect(next.pullRequestReference).toBeUndefined();
   const key = `${next.environmentId}:${next.threadId}`;
-  expect(drafts.readComposerDraft(key)).toMatchObject({ text: "", botSelection: bot });
+  expect(drafts.readComposerDraft(key)).toMatchObject({
+    text: "",
+    botSelection: bot,
+    newChatPicks: { modelSelection: botPreset },
+  });
   expect(drafts.readComposerDraft(previousKey)).toEqual({
     text: "Keep this PR draft",
     records: [],
@@ -235,10 +244,17 @@ it("starts a Bot chat on its host without reusing the current checkout or draft"
 it("pins a Bot's chosen project before the first render and queues it on that host", async () => {
   const ref = { environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("project") };
   const bot = { botId: "reviewer", botRevision: 4, botChat: "chat" } as const;
-  beginNewBotChat(ref, bot);
+  const previousPick = (saved.preferences as { lastModelSelection?: unknown }).lastModelSelection;
+  randomUUID.mockReturnValueOnce("botPreset");
+  beginNewBotChat(ref, bot, botPreset);
+  expect(appAtomRegistry.get(botSettings)).toEqual({ modelSelection: botPreset });
   const draft = appAtomRegistry.get(newChatDraftAtom)!;
   const key = `${draft.environmentId}:${draft.threadId}`;
-  expect(drafts.readComposerDraft(key)).toMatchObject({ newChat: ref, botSelection: bot });
+  expect(drafts.readComposerDraft(key)).toMatchObject({
+    newChat: ref,
+    botSelection: bot,
+    newChatPicks: { modelSelection: botPreset },
+  });
   expect(
     appAtomRegistry.get(botHomeDraftAtom({ environmentId: ref.environmentId, botId: bot.botId })),
   ).toBeNull();
@@ -255,8 +271,12 @@ it("pins a Bot's chosen project before the first render and queues it on that ho
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
     ...ref,
     botSelection: bot,
+    modelSelection: botPreset,
     projectCwd: "/repo",
   });
+  expect((saved.preferences as { lastModelSelection?: unknown }).lastModelSelection).toEqual(
+    previousPick,
+  );
   resetNewChat(draft);
   drafts.clearComposerDraft(key);
 });

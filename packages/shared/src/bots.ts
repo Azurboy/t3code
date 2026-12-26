@@ -2,6 +2,16 @@ import type { BotProfile } from "@t3tools/contracts/bots";
 import { botMemoryLineKind } from "./orca/botMemory.ts";
 import { isStarterSoul } from "./orca/botSoul.ts";
 
+// Agent/session mode belongs to the new thread's permissions, never to its Bot.
+export function botModelOptionAllowed(descriptor: {
+  readonly id: string;
+  readonly role?: string | undefined;
+}): boolean {
+  return (
+    descriptor.role !== "mode" && descriptor.id !== "_t3/session-mode" && descriptor.id !== "agent"
+  );
+}
+
 function memoryForProject(memory: string, projectId?: string) {
   const lines = new Set<string>();
   for (const raw of memory.split(/\r\n?|\n|\u2028|\u2029/)) {

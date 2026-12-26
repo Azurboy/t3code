@@ -942,7 +942,7 @@ describe("sparse ServerSettings wire encoding", () => {
     }
   });
 
-  it("round-trips photos and legacy Bot settings during compact sync without advertising folder defaults", () => {
+  it("round-trips default agents, photos and legacy Bot settings during compact sync without advertising folder defaults", () => {
     const role = {
       id: "review",
       revision: 1,
@@ -959,6 +959,11 @@ describe("sparse ServerSettings wire encoding", () => {
         id: "dev",
         name: "Dev",
         defaultProjectId: ProjectId.make("work"),
+        defaultModelSelection: {
+          instanceId: ProviderInstanceId.make("claude-review"),
+          model: "review-model",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
         avatarImage: "data:image/jpeg;base64,/9j/4AAEQUH/2Q==",
       },
     ];
@@ -969,6 +974,7 @@ describe("sparse ServerSettings wire encoding", () => {
         ...baseCompactConfig,
         botChats: true,
         botAvatarImages: true,
+        botModelDefaults: true,
         sparseSettings: { botProfiles: profiles },
       },
     });
@@ -977,6 +983,7 @@ describe("sparse ServerSettings wire encoding", () => {
       const expanded = expandCompactServerConfig(result.config);
       expect(expanded).not.toHaveProperty("botWorkspaces");
       expect(expanded.botAvatarImages).toBe(true);
+      expect(expanded.botModelDefaults).toBe(true);
       expect(expanded.settings.botProfiles).toEqual(profiles);
     }
   });

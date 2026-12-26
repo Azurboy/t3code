@@ -1,3 +1,4 @@
+import { botModelOptionAllowed } from "@t3tools/client-runtime/bots";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -39,7 +40,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
+import { SearchField } from "../../components/ui/SearchField";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -293,16 +295,21 @@ type ThreadSettingsSessionProps = {
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
-  readonly prompt: string;
-  readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly onSelectModel: (option: ModelOption) => void;
-  readonly onClose: () => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
-  readonly runtimeMode: RuntimeMode;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-};
+} & (
+  | { readonly bot: true }
+  | {
+      readonly bot?: false;
+      readonly prompt: string;
+      readonly onPromptChange: (prompt: string) => void;
+      readonly runtimeMode: RuntimeMode;
+      readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+      readonly onClose: () => void;
+    }
+);
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
 export type ExistingThreadSettingsRouteParams = {
@@ -318,9 +325,9 @@ type ThreadSettingsSessionValue = {
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode | undefined;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly onUpdateRuntimeMode: ((mode: RuntimeMode) => void) | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -364,7 +371,7 @@ function ThreadSettingsSessionProvider(
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const providerGroups =
-    needsHiddenSelection && config
+    needsHiddenSelection && config && !props.bot
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
@@ -484,11 +491,15 @@ function ThreadSettingsSessionProvider(
   );
   const appliedModel =
     providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
-  const displayedDescriptors = resolveProviderOptionDescriptors({
+  const descriptors = resolveProviderOptionDescriptors({
     capabilities: appliedModel?.capabilities,
     selections: props.selectedModel?.options,
   });
-  const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
+  const displayedDescriptors = props.bot ? descriptors.filter(botModelOptionAllowed) : descriptors;
+  const promptTraits = getPromptControlledTraits(
+    displayedDescriptors,
+    props.bot ? "" : props.prompt,
+  );
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
     props.environmentId && props.cwd && model
@@ -508,15 +519,14 @@ function ThreadSettingsSessionProvider(
     appliedRuntimeModeLimits,
     messages,
   );
-  const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
-    props.runtimeMode,
-    runtimeModeChoices,
-  );
+  const compatibleRuntimeMode = props.bot
+    ? undefined
+    : compatibleRuntimeModeForChoices(props.runtimeMode, runtimeModeChoices);
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
     const change =
-      descriptor?.type === "select" && typeof value === "string"
+      !props.bot && descriptor?.type === "select" && typeof value === "string"
         ? getTraitSelectChange(
             { ...promptTraits, descriptors: displayedDescriptors },
             descriptor,
@@ -524,7 +534,7 @@ function ThreadSettingsSessionProvider(
             value,
           )
         : null;
-    if (descriptor?.type === "select") {
+    if (!props.bot && descriptor?.type === "select") {
       if (!change) return;
       if (change.prompt !== props.prompt) props.onPromptChange(change.prompt);
     }
@@ -558,8 +568,13 @@ function ThreadSettingsSessionProvider(
       return;
     }
     void Haptics.selectionAsync();
+    if (selection) props.onSelectModel(selection);
+    if (props.bot) {
+      setSearchQuery("");
+      setRailChoice(option.providerKey);
+      return;
+    }
     if (selection) {
-      props.onSelectModel(selection);
       const mode = compatibleRuntimeModeForChoices(
         props.runtimeMode,
         runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
@@ -583,7 +598,7 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    onUpdateRuntimeMode: props.bot ? undefined : props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -909,26 +924,28 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {session.onUpdateRuntimeMode ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === session.runtimeMode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === session.runtimeMode,
+                onPress: () => session.onUpdateRuntimeMode?.(choice.mode),
+              }))}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -1086,13 +1103,16 @@ function ThreadSettingsMainContent(props: {
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
+  const hasOptions = !!session.onUpdateRuntimeMode || session.displayedDescriptors.length > 0;
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    hasOptions &&
+    !searching &&
+    height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
   const listItems =
-    searching || pinsOptions
+    !hasOptions || searching || pinsOptions
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
   const options = (
@@ -1255,6 +1275,54 @@ function ThreadSettingsModelsScreen() {
         />
       </ScreenContent>
     </>
+  );
+}
+
+export function BotModelPickerPage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly selection: ModelSelection | null;
+  readonly onChange: (selection: ModelSelection) => void;
+}) {
+  return (
+    <ThreadSettingsSessionProvider
+      bot
+      environmentId={props.environmentId}
+      projectId={null}
+      cwd={null}
+      providerGroups={props.providerGroups}
+      selectedModel={props.selection}
+      onSelectModel={(option) => props.onChange(option.selection)}
+      onUpdateOptionSelections={(options) => {
+        if (props.selection) props.onChange({ ...props.selection, options });
+      }}
+    >
+      <BotModelPickerContent />
+    </ThreadSettingsSessionProvider>
+  );
+}
+
+function BotModelPickerContent() {
+  const gt = useGT();
+  const session = useThreadSettingsSession();
+  const search = useRef<TextInputInstance>(null);
+  const overlap = useBarOverlap();
+  const insets = useSafeAreaInsets();
+  return (
+    <View className="flex-1 bg-screen" style={{ paddingTop: overlap }}>
+      <View className="flex-row px-4 py-2">
+        <SearchField
+          autoFocus={false}
+          inputRef={search}
+          accessibilityLabel={gt`Find a model`}
+          placeholder={gt`Find a model`}
+          clearAccessibilityLabel={gt`Clear model search`}
+          value={session.searchQuery}
+          onChangeText={session.setSearchQuery}
+        />
+      </View>
+      <ThreadSettingsMainContent topInset={0} bottomInset={insets.bottom} />
+    </View>
   );
 }
 

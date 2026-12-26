@@ -24,6 +24,7 @@ import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
 import { useEnvironmentScope } from "~/state/session";
 import { serverEnvironment } from "~/state/server";
 import { BotAvatarPicker } from "./BotAvatarPicker";
+import { BotModelPicker } from "./BotModelPicker";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -80,6 +81,10 @@ export function BotEditor({
   const canUpload = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.botAvatarImages === true,
+  );
+  const supportsBotModels = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.botModelDefaults === true,
   );
   const [loadingPhoto, setLoadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -204,12 +209,12 @@ export function BotEditor({
                         disabled={saving || loadingPhoto}
                         onClick={() => {
                           setDraft({
+                            ...draft,
                             ...template,
                             avatar:
                               draft.avatar && draft.avatar !== DEFAULT_BOT_AVATAR
                                 ? draft.avatar
                                 : template.avatar,
-                            ...(draft.avatarImage ? { avatarImage: draft.avatarImage } : {}),
                           });
                           nameInput.current?.select();
                         }}
@@ -233,6 +238,16 @@ export function BotEditor({
                     onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
                   />
                 </div>
+                {supportsBotModels ? (
+                  <BotModelPicker
+                    environmentId={environmentId}
+                    selection={draft.defaultModelSelection ?? null}
+                    disabled={saving || !canEdit}
+                    onChange={(defaultModelSelection) =>
+                      setDraft((current) => ({ ...current, defaultModelSelection }))
+                    }
+                  />
+                ) : null}
                 <details className="group/advanced" open={bot ? true : undefined}>
                   <summary className="flex cursor-pointer items-center gap-1 text-sm font-medium text-secondary-label">
                     <ChevronRightIcon

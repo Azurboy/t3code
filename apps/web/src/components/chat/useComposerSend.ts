@@ -8,7 +8,15 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
-import { BOT_NOT_AVAILABLE, clearSelectedBot, isCurrentBot, readSelectedBot } from "./botSelection";
+import { botModelAvailable } from "@t3tools/client-runtime/bots";
+import { readEnvironmentProviders } from "../../state/environments";
+import {
+  BOT_MODEL_UNAVAILABLE,
+  BOT_NOT_AVAILABLE,
+  clearSelectedBot,
+  isCurrentBot,
+  readSelectedBot,
+} from "./botSelection";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -26,7 +34,10 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  isSkillReloadCommand,
+  resolveProvidersForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -1126,6 +1137,31 @@ export function useComposerSend(input: ComposerSendInput) {
         title: m(msg("This bot is unavailable on this machine.")),
       });
       return;
+    }
+    // The standard composer can pick a different instance when a provider disappears.
+    if (botHost?.botModelDefaults && profile?.defaultModelSelection) {
+      const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const requested = draft?.activeProvider
+        ? draft.modelSelectionByProvider[draft.activeProvider]
+        : undefined;
+      if (
+        !botModelAvailable(
+          {
+            providers: resolveProvidersForCwd(
+              readEnvironmentProviders(environmentId) ?? [],
+              activeThread.worktreePath ?? activeProject.workspaceRoot,
+            ),
+            settings: botHost.settings,
+            managedPolicy: botHost.managedPolicy,
+          },
+          requested ?? profile.defaultModelSelection,
+          activeProject.id,
+          ctxSelectedModelSelection,
+        )
+      ) {
+        toastManager.add({ type: "warning", title: m(BOT_MODEL_UNAVAILABLE) });
+        return;
+      }
     }
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend({

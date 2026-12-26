@@ -2358,6 +2358,8 @@
   "5a12c143f6b044ea": "As instruções, habilidades e memórias do bot serão removidas deste computador.",
   "42c7429b70e5d8bc": "Não foi possível salvar os bots. Tente novamente.",
   "27f32f1c36a59e73": "Editar bot",
+  "f70ac49c6f28e04b": "Agente padrão",
+  "f277aa48ceda4cc6": "Usar padrões da thread",
   "3a1e3ea77940f516": "Novo bot",
   "25cd29c499e7eebb": ["Adicionar regra para ", ["project"]],
   "faa4a880012c3fcf": "As regras sem marcação valem para todos os projetos. Nunca inclua segredos.",

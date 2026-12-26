@@ -1,3 +1,4 @@
+import { botChatDefaultModel } from "@t3tools/client-runtime/bots";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -128,8 +129,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-    const targetServerSettings =
-      environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const targetHost = environmentServerConfigs.get(projectRef.environmentId);
+    const targetServerSettings = targetHost?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const botDefault = botChatDefaultModel(targetHost, projectRef.environmentId, options?.botChat);
     const {
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
@@ -190,24 +192,27 @@ export function createNewThreadHandler(router: AnyRouter) {
     );
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
     const fallbackResolution = resolveNewThreadModelSelection({
+      explicitSelection: botDefault,
       defaultSelection:
         configuredDefaultModelSelection ??
         (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
           ? null
           : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+              targetHost?.providers ?? [],
               targetServerSettings,
               projectRef.projectId,
             )),
       fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+      providers: targetHost?.providers ?? [],
       settings: targetServerSettings,
       projectId: projectRef.projectId,
       now: Date.now(),
     });
-    const projectDefaultModelSelection = fallbackResolution.fallback
-      ? fallbackResolution.selection
-      : configuredDefaultModelSelection;
+    const projectDefaultModelSelection =
+      botDefault ??
+      (fallbackResolution.fallback
+        ? fallbackResolution.selection
+        : configuredDefaultModelSelection);
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
@@ -356,7 +361,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           });
         }
         if (
-          !isDraftAlreadyOpen ||
+          (!isDraftAlreadyOpen && !botChat) ||
           !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
         ) {
           applyStickyState(emptyStoredDraftThread.draftId);
