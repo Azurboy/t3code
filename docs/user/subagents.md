@@ -11,6 +11,18 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 > Tip: Type `@` and part of a model name (such as `@opus` or `@opus:opencode`) in your prompt to tell the agent which model to delegate to without changing the current thread's model.
 
+## Ask a saved Bot
+
+A Bot is a reusable role on one computer. Use **Bots → +** in the sidebar, or **+ → Bots** in the mobile composer. Give it a name, then write its instructions or start with a template. You can edit the Bot later from the same list.
+
+- **Skills** names skills the Bot should use when relevant. This does not install skills, enable disabled tools or grant additional permissions.
+- **Memory** holds short notes, one per line. Plain lines apply across projects. Use the project rule button to start a line scoped to that project. The scope filters what goes into the Bot's prompt. People who can read this computer's settings can still see its profiles. Keep credentials and private data out of them.
+- In any project on that computer, type `@` and **pick** the Bot. Check the name above the composer. Remove it there to send a normal message. A name in pasted text alone does not dispatch anything.
+
+Send a self-contained task and attach the evidence you want reviewed. The next message runs in a separate T3 subagent using the selected model and workspace. The Bot starts without your conversation history. Its answer returns to the original thread. Open the child to continue its conversation, or pick the Bot again for a fresh task.
+
+If another turn is running, the request queues. Editing the queued text preserves the recipient. Cancel and resend to change it. If the selected profile changes or disappears before execution, select a current Bot before trying again.
+
 ## Follow and manage subagents
 
 - Expand the work duration and select a subagent to see its timeline. Use **Show more** to reveal the remaining agents in place and **Show less** to shorten the list. On mobile, tap the agent count beside the collapsed duration to open **Agents**.

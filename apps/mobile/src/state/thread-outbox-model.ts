@@ -1,3 +1,4 @@
+import { BotSelection } from "@t3tools/contracts/bots";
 import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
@@ -77,6 +78,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
+  botSelection: Schema.optional(BotSelection),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
@@ -122,6 +124,7 @@ export interface QueuedThreadMessage {
   readonly compactBeforeSend?: boolean;
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
+  readonly botSelection?: BotSelection;
   readonly creation?: QueuedThreadCreation;
   /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
   readonly sourceDraftKey?: string;

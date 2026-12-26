@@ -108,6 +108,7 @@ import {
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
+  updateComposerDraftSettings,
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -783,6 +784,12 @@ export function useThreadComposerState(input: {
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    if (draft.botSelection && (sideChatCommand || beforeDispatch)) {
+      Dialog.alert(
+        resolve(msg("Remove the Bot before using a side chat or answering an approval.")),
+      );
+      return null;
+    }
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
@@ -1008,6 +1015,7 @@ export function useThreadComposerState(input: {
           ? {}
           : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(draft.botSelection ? { botSelection: draft.botSelection } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
@@ -1031,6 +1039,8 @@ export function useThreadComposerState(input: {
         });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
+        if (draft.botSelection && !getComposerDraftSnapshot(threadKey).botSelection)
+          updateComposerDraftSettings(threadKey, { botSelection: draft.botSelection });
         setThreadComposerError(
           threadKey,
           errorDisplayMessage(error, resolve) ?? resolve(msg("Failed to save the queued message.")),

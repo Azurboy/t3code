@@ -112,6 +112,44 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("does not let a stale device roll back or resurrect a Bot", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const bot = {
+        id: "review",
+        revision: 1,
+        name: "Review",
+        avatar: "",
+        prompt: "Read only",
+        skills: ["review"],
+        memory: "Check evidence",
+      };
+      const base = [{ botId: "review", botRevision: 1 }];
+      const create = { botProfiles: [bot], botProfilesBase: [] };
+      yield* service.updateSettings(create);
+      const update = {
+        botProfiles: [{ ...bot, revision: 2, prompt: "Look for counterexamples" }],
+        botProfilesBase: base,
+      };
+      yield* service.updateSettings(update);
+      const conflict = yield* Effect.flip(
+        service.updateSettings({ botProfiles: [], botProfilesBase: base }),
+      );
+      assert.equal(conflict.operation, "bot-profiles-changed");
+      const saved = yield* fs.readFileString(config.settingsPath);
+      assert.deepEqual((yield* decodeServerSettingsJson(saved)).botProfiles, update.botProfiles);
+      assert.notInclude(saved, "botProfilesBase");
+      yield* service.updateSettings({
+        botProfiles: [],
+        botProfilesBase: [{ botId: "review", botRevision: 2 }],
+      });
+      yield* Effect.flip(service.updateSettings(update));
+      assert.deepEqual((yield* service.getSettings).botProfiles, []);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and revokes one Codex tool approval without losing another", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

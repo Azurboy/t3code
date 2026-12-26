@@ -2974,6 +2974,84 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
+  it.effect("advertises only Bot identifiers and delegates the selected revision locally", () =>
+    Effect.gen(function* () {
+      const bot = {
+        id: "review",
+        name: "Reviewer",
+        revision: 3,
+        avatar: "",
+        prompt: "Confidential instructions",
+        memory: "Private context",
+        skills: ["review"],
+      };
+      const request = { task: "Check the diff.", botId: bot.id, botRevision: bot.revision };
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+      });
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const capabilities = yield* service.capabilities(scope);
+        assert.deepEqual(capabilities.bots, [
+          { id: bot.id, name: bot.name, revision: bot.revision },
+        ]);
+        for (const invalid of [
+          { ...request, botRevision: 1 },
+          { ...request, botId: "removed" },
+          { ...request, role: "implementation" as const },
+          { ...request, target: { environmentId: EnvironmentId.make("another-computer") } },
+        ]) {
+          const refusal = yield* service.delegateTask(scope, invalid).pipe(Effect.flip);
+          assert.equal(refusal.code, "invalid_request");
+        }
+        yield* service.delegateTask(scope, request);
+        assert.lengthOf(commands, 1);
+        assert.deepInclude(commands[0], {
+          ...request,
+          type: "delegated_task.request",
+          title: "@Reviewer",
+        });
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: { botProfiles: [bot] },
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                assertProviderInstanceEnabled: () => Effect.void,
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(commands.length ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");

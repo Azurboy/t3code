@@ -62,6 +62,7 @@ const state = vi.hoisted(() => ({
   },
   config: {
     shellThreadFamilies: false,
+    settings: { botProfiles: [{ id: "reviewer", revision: 3 }] },
     providers: [{ instanceId: "codex", driver: "codex", models: [] }],
     environment: { capabilities: {} },
   },
@@ -177,7 +178,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -547,6 +548,16 @@ describe("queued task launches", () => {
   });
 });
 
+it("restores a queued Bot task instead of sending it as a different revision", async () => {
+  setOperateGrant("secondary", true);
+  const queued = message({ botSelection: { botId: "reviewer", botRevision: 2 } });
+  await state.manager.enqueue(queued);
+  await runDrain();
+  expect(state.start).not.toHaveBeenCalled();
+  expect(state.draftText).toContain(queued.text);
+  expect(remaining()).toEqual([]);
+});
+
 describe("compaction before a queued send", () => {
   const compactTurn = {
     commandId: "command:compact",
@@ -562,7 +573,8 @@ describe("compaction before a queued send", () => {
 
   it("queues /compact ahead of the message and resends the same /compact on a retry", async () => {
     setOperateGrant("secondary", true);
-    const queued = message({ compactBeforeSend: true, dispatchMode: "queue" });
+    const botSelection = { botId: "reviewer", botRevision: 3 };
+    const queued = message({ compactBeforeSend: true, dispatchMode: "queue", botSelection });
     await state.manager.enqueue(queued);
     state.start
       .mockResolvedValueOnce(AsyncResult.success({}))
@@ -575,9 +587,9 @@ describe("compaction before a queued send", () => {
     await runDrain();
     expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
       expect.objectContaining(compactTurn),
-      expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
+      expect.objectContaining({ commandId: "command", dispatchMode: "queue", ...botSelection }),
       expect.objectContaining(compactTurn),
-      expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
+      expect.objectContaining({ commandId: "command", dispatchMode: "queue", ...botSelection }),
     ]);
     expect(remaining()).toEqual([]);
   });

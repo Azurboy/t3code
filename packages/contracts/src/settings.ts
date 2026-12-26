@@ -1,3 +1,4 @@
+import { BOT_LIMITS, BotProfiles, BotSelection } from "./bots.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1655,6 +1656,8 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Null on a host predating Bot selection. An empty array still supports creation. */
+  botProfiles: Schema.NullOr(BotProfiles).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -1845,6 +1848,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerS
  */
 export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
   ...fields,
+  botProfiles: Schema.NullOr(BotProfiles).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 }));
 
@@ -1994,6 +1998,7 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
   const derivedLegacy = deriveLegacyProjectOverridesEncoded(sparse.projectSettingsOverrides);
   // Sparse replies decode through `ServerSettingsFullWire`, whose missing key means an old server.
   const hydrated: Record<string, unknown> = {
+    botProfiles: DEFAULT_SERVER_SETTINGS.botProfiles,
     promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
     ...sparse,
   };
@@ -2278,6 +2283,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "write-file",
   "prepare-directory",
   "write-managed-setting",
+  "bot-profiles-changed",
   "use-disallowed-provider",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
@@ -2302,6 +2308,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "bot-profiles-changed") {
+      return "The bot list changed on another device. Reopen it before saving.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }
@@ -2453,6 +2462,10 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  botProfiles: Schema.optionalKey(BotProfiles),
+  botProfilesBase: Schema.optionalKey(
+    Schema.Array(BotSelection).check(Schema.isMaxLength(BOT_LIMITS.profiles)),
+  ),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),

@@ -417,6 +417,7 @@ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import { selectBot } from "./botSelection";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
@@ -1613,6 +1614,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
+    botProfiles:
+      canOperateThread &&
+      !isEditingQueuedMessage &&
+      questionAttachmentTarget === null &&
+      pendingApprovals.length === 0
+        ? (settings.botProfiles ?? [])
+        : [],
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
@@ -2874,6 +2882,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         addComposerDraftReviewComment(composerDraftTarget, comment, {
           appendReference: false,
         });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+    if (item.type === "bot") {
+      if (
+        trigger.kind !== "path" ||
+        !composerMenuItemsRef.current.some((entry) => entry.id === item.id)
+      )
+        return;
+      if (
+        applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        })
+      ) {
+        selectBot(composerDraftTarget, environmentId, item.bot);
         setComposerHighlightedItemId(null);
       }
       return;

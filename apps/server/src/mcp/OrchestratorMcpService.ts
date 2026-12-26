@@ -3461,11 +3461,17 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const bots =
+        parent === undefined ||
+        (parent.thread.linkOrigin != null && !parent.thread.linkOrigin.adopted)
+          ? []
+          : (settings.botProfiles ?? []).map(({ id, name, revision }) => ({ id, name, revision }));
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
       return {
         parentThreadId: parent?.thread.id ?? null,
+        ...(bots.length === 0 ? {} : { bots }),
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
         inheritedOptions:
@@ -3537,11 +3543,18 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
-      const title = firstLineTitle(input.title);
+      let title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      const wantsBot = input.botId !== undefined || input.botRevision !== undefined;
+      if (wantsBot && environmentId !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          "A Bot runs on its own computer. Omit target.environmentId.",
+        );
+      }
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -3556,6 +3569,30 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      if (wantsBot) {
+        if (
+          input.botId === undefined ||
+          input.botRevision === undefined ||
+          (input.role !== undefined && input.role !== "general") ||
+          (parent.thread.linkOrigin != null && !parent.thread.linkOrigin.adopted)
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "Select a local Bot with botId and botRevision from orchestrator_capabilities. Omit role.",
+          );
+        }
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const bot = settings.botProfiles?.find((entry) => entry.id === input.botId);
+        if (bot === undefined || bot.revision !== input.botRevision) {
+          return yield* failure(
+            "invalid_request",
+            "That Bot is unavailable or changed. Check orchestrator_capabilities before delegating.",
+          );
+        }
+        title = firstLineTitle(title ? `@${bot.name} · ${title}` : `@${bot.name}`);
+      }
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3703,6 +3740,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(wantsBot ? { botId: input.botId, botRevision: input.botRevision } : {}),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

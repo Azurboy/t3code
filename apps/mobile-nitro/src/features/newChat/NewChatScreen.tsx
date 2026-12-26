@@ -1,3 +1,4 @@
+import type { BotSelection } from "@t3tools/contracts/bots";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -333,6 +334,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     text: string,
     attachments: ReadonlyArray<DraftAttachment>,
     mentions: OrchestrationMessageContext | undefined,
+    botSelection?: BotSelection,
   ) => {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
@@ -347,6 +349,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         text,
         attachments,
         mentions,
+        botSelection,
         currentBranch,
         isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,

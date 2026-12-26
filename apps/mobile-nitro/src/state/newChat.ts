@@ -1,3 +1,4 @@
+import type { BotSelection } from "@t3tools/contracts/bots";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -375,6 +376,7 @@ export function defaultWorkspaceMode(
  * its environment (`queued`) rather than starting now.
  */
 export async function startNewChat(input: {
+  readonly botSelection?: BotSelection | undefined;
   readonly draft: NewChatDraft;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftAttachment>;
@@ -437,6 +439,7 @@ export async function startNewChat(input: {
     messageId: MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
+    ...(input.botSelection ? { botSelection: input.botSelection } : {}),
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }

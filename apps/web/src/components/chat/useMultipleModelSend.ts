@@ -1,3 +1,4 @@
+import { type BotSelection, clearSelectedBot } from "./botSelection";
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -89,6 +90,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     draftSendState(routeThreadKey);
 
   return async ({
+    bot,
     threadId,
     project,
     branch,
@@ -103,6 +105,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     isCurrentSend,
     draftChangedDuringPreparation,
   }: {
+    readonly bot: BotSelection | undefined;
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
     readonly branch: string;
@@ -169,6 +172,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
               routeThreadKey,
               target.selection.instanceId,
               target.selection.model,
+              bot?.botId,
+              bot?.botRevision,
               sendSnapshot.messageText,
               // Context IDs survive draft restoration and attachment re-uploads.
               context?.records.map((record) => record.contextId) ?? [],
@@ -180,6 +185,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 environmentId,
                 input: {
                   threadId: targetThreadId,
+                  ...(bot ? { botId: bot.botId, botRevision: bot.botRevision } : {}),
                   message: {
                     messageId: newMessageId(),
                     role: "user",
@@ -248,6 +254,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           }),
         );
       }
+      if (failedSelections.length === 0 && bot) clearSelectedBot(composerDraftTarget, bot);
       if (failedSelections.length === 0 && usesAttachmentUploads) {
         releaseDraftAttachments(attachmentsSnapshot);
       }

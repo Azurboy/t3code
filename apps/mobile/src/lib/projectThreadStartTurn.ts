@@ -1,3 +1,4 @@
+import type { BotSelection } from "@t3tools/contracts/bots";
 import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
@@ -24,6 +25,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly createdAt: string;
   readonly text: string;
   readonly titleText?: string;
+  readonly botSelection?: BotSelection;
   readonly context?: OrchestrationMessageContext;
   readonly uploadedAttachments: ReadonlyArray<UploadedMobileAttachment | ChatAttachment>;
   readonly modelSelection: ModelSelection;
@@ -61,6 +63,7 @@ export function buildProjectThreadStartTurnInput(
     },
     modelSelection: spec.modelSelection,
     titleSeed: title,
+    ...spec.botSelection,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
     bootstrap: {

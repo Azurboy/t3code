@@ -25,6 +25,7 @@ export function ComposerAttachmentButton(props: {
   readonly onPickFiles?: () => Promise<void>;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
+  readonly onOpenBots?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -53,6 +54,7 @@ export function ComposerAttachmentButton(props: {
     ...MEDIA_MENU_ACTIONS,
     ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
+    ...(props.onOpenBots ? [{ id: "bots", title: msg("Bots"), image: "person.crop.circle" }] : []),
   ];
 
   return (
@@ -82,6 +84,8 @@ export function ComposerAttachmentButton(props: {
               void props.onPickFiles?.();
             } else if (nativeEvent.event === "secret") {
               props.onAddSecret?.();
+            } else if (nativeEvent.event === "bots") {
+              props.onOpenBots?.();
             }
           }}
         >

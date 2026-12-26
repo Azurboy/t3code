@@ -1,3 +1,5 @@
+import type { BotSelection } from "@t3tools/contracts/bots";
+import { openComposerBotsSheet } from "./ComposerBotsSheet.tsx";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -123,6 +125,8 @@ import {
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
+  composerDraftsAtom,
+  setComposerBot,
   composerDraftContext,
   flushComposerDrafts,
   freshSessionAtom,
@@ -612,6 +616,7 @@ export const Composer = memo(function Composer(props: {
     attachments: ReadonlyArray<DraftAttachment>,
     /** The records the text's mention chips name. */
     context: OrchestrationMessageContext | undefined,
+    botSelection?: BotSelection,
   ) => Promise<string | null>;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
@@ -889,6 +894,14 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const botSelection = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.botSelection);
+  const botProfiles =
+    queuedEdit === null && !props.run?.approvals.length ? picks.config?.settings.botProfiles : null;
+  const selectedBot =
+    botSelection &&
+    botProfiles?.find(
+      (bot) => bot.id === botSelection.botId && bot.revision === botSelection.botRevision,
+    );
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -1182,7 +1195,11 @@ export const Composer = memo(function Composer(props: {
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
-    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+    (botSelection !== undefined && !selectedBot) ||
+    workspaceBlocked ||
+    attachmentBlock !== null ||
+    operateDenied ||
+    modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
@@ -1239,6 +1256,10 @@ export const Composer = memo(function Composer(props: {
   ) => {
     setError(null);
     const approvals = props.run?.approvals ?? [];
+    if (botSelection && (parseSideChatCommand(text) || approvals.length > 0)) {
+      setError(m(msg("Remove the Bot before using a side chat or answering an approval.")));
+      return;
+    }
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
       props.run !== undefined &&
@@ -1345,7 +1366,9 @@ export const Composer = memo(function Composer(props: {
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
     let messageSent =
-      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+      props.onSend || sideChat
+        ? () => {}
+        : keepUnsentMessage(draftKey, text, records, botSelection);
     const release = () => {
       messageSent();
       releaseAttachments();
@@ -1362,6 +1385,8 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       setError(failure);
+      if (botSelection && !readComposerDraft(draftKey).botSelection)
+        setComposerBot(draftKey, botSelection);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
@@ -1371,13 +1396,15 @@ export const Composer = memo(function Composer(props: {
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(draftKey);
       setHandingOff(true);
-      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
-        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
-        release();
-        setError(error instanceof Error ? error.message : String(error));
-        return undefined;
-      });
+      const failure = await props
+        .onSend(text, sending, context, botSelection)
+        .catch((error: unknown) => {
+          // A failed save may follow the chat's queueing, so the text is not restored as a draft.
+          setHandingOff(false);
+          release();
+          setError(error instanceof Error ? error.message : String(error));
+          return undefined;
+        });
       if (failure === undefined) return;
       if (failure === null) {
         release();
@@ -1444,7 +1471,7 @@ export const Composer = memo(function Composer(props: {
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
-    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords, botSelection);
     if (reviewComments.context !== undefined) void flushComposerDrafts();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
@@ -1463,6 +1490,7 @@ export const Composer = memo(function Composer(props: {
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
+      botSelection,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
@@ -1498,7 +1526,13 @@ export const Composer = memo(function Composer(props: {
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
+    if (
+      !canSend ||
+      sendInFlightRef.current ||
+      !attachmentsCurrent() ||
+      readComposerDraft(draftKey).botSelection !== botSelection
+    )
+      return;
     const sending = attachments;
     const typed = draftRef.current;
     const text = trimMessageText(typed);
@@ -1780,6 +1814,17 @@ export const Composer = memo(function Composer(props: {
       enabled={editable}
       supportsFiles={supportsFiles}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
+      {...(botProfiles
+        ? {
+            onOpenBots: () =>
+              openComposerBotsSheet({
+                environmentId,
+                draftKey,
+                projectId: project?.id,
+                selectedId: botSelection?.botId,
+              }),
+          }
+        : {})}
       onPick={(source) =>
         void pickDraftAttachments({
           key: draftKey,
@@ -1922,10 +1967,23 @@ export const Composer = memo(function Composer(props: {
         onEdit={menuEdit}
         onSettle={menuSettle}
         onExpandSkill={menuExpandSkill}
+        botProfiles={botProfiles}
         onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {botSelection ? (
+        <ComposerNotice
+          icon="person.crop.circle"
+          text={
+            selectedBot
+              ? `${selectedBot.avatar} ${selectedBot.name}`
+              : m(msg("Bot changed or unavailable. Select it again or remove it."))
+          }
+          {...(selectedBot ? {} : { tone: "danger" as const })}
+          onDismiss={() => setComposerBot(draftKey, undefined)}
+        />
+      ) : null}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}

@@ -1,3 +1,4 @@
+import type { BotSelection } from "@t3tools/contracts/bots";
 import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
@@ -366,6 +367,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  */
 export function sendMessage(
   input: ThreadRef & {
+    readonly botSelection?: BotSelection | undefined;
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
@@ -444,6 +446,7 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...input.botSelection,
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });

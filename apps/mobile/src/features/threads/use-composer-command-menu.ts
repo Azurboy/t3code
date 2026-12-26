@@ -1,3 +1,5 @@
+import { matchBotProfiles } from "@t3tools/client-runtime/bots";
+import type { BotProfile } from "@t3tools/contracts/bots";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -350,7 +352,11 @@ export function useComposerCommandMenu({
   onForkLatest,
   offersSideChat = false,
   onAddSecret,
+  botProfiles,
+  onPickBot,
 }: {
+  readonly botProfiles?: readonly BotProfile[] | null | undefined;
+  readonly onPickBot?: (bot: BotProfile) => void;
   readonly draftMessage: string;
   readonly ownerKey: string | null;
   readonly environmentId: EnvironmentId | null;
@@ -672,6 +678,13 @@ export function useComposerCommandMenu({
           ? buildComposerModelItems(modelOptions, pathQuery, modelProviders)
           : [];
       return [
+        ...matchBotProfiles(botProfiles ?? [], pathQuery).map((bot) => ({
+          id: `bot:${bot.id}`,
+          type: "bot" as const,
+          bot,
+          label: `${bot.avatar} ${bot.name}`,
+          description: messages(msg("Bot")),
+        })),
         ...threadItems,
         ...environmentItems,
         ...modelItems,
@@ -926,6 +939,17 @@ export function useComposerCommandMenu({
       onChangeDraftMessage(cleared.text);
       return true;
     };
+    if (item.type === "bot") {
+      if (
+        active.kind !== "path" ||
+        !onPickBot ||
+        !botProfiles?.some((bot) => bot.id === item.bot.id && bot.revision === item.bot.revision)
+      )
+        return;
+      clearTrigger();
+      onPickBot(item.bot);
+      return;
+    }
     if (item.type === "slash-command" && item.command === "model") {
       clearTrigger();
       onOpenModelPicker();

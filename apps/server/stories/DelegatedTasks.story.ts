@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -18,7 +19,158 @@ describe("Spec: Delegated Completion Delivery", () => {
     providers: { codex: { prefersMessageReferences: true } },
   });
 
+  const bot = {
+    id: "review",
+    name: "Reviewer",
+    avatar: "",
+    revision: 2,
+    prompt: "LOOK_FOR_COUNTEREXAMPLES",
+    memory: "Check the budget.",
+    skills: ["audit", "disabled-skill"],
+  };
+  const withBot = Story.make({
+    name: "bot-delegation",
+    settings: { botProfiles: [bot], disabledSkills: ["disabled-skill"] },
+  });
+  const context = { version: 1, records: [], botId: bot.id, botRevision: bot.revision } as const;
+
+  it.effect(
+    "runs an explicitly selected Bot once in a fresh child and returns only its answer",
+    () => {
+      const parent = Thread.ref("bot-parent");
+      const parentRun = derive.run({ threadId: parent, ordinal: 2 });
+      const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${parentRun}`) });
+      return withBot(
+        Story.runningTurn(parent, "PRIVATE_PREVIOUS_CONVERSATION"),
+        Story.when(Thread.steer(parent, "Please check.", { context })),
+        Story.runs(parent, ["running", "queued"]),
+        Story.when(
+          Thread.editQueued(parent, 0, {
+            text: "Check this result.",
+            attachments: [],
+            context: { version: 1, records: [] },
+          }),
+        ),
+        Story.projection(parent, (p) => {
+          const message = p.messages.find((row) => row.text === "Check this result.");
+          assert.deepEqual(message?.context, context);
+        }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(
+          child,
+          /^(?![\s\S]*(?:PRIVATE_PREVIOUS_CONVERSATION|disabled-skill))[\s\S]*LOOK_FOR_COUNTEREXAMPLES[\s\S]*audit[\s\S]*Check the budget[\s\S]*Check this result/,
+        ),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          const item = p.turnItems.find(
+            (row) => row.type === "user_message" && row.text === "Check this result.",
+          );
+          assert.deepEqual(item?.type === "user_message" ? item.context : undefined, context);
+          assert.equal(p.subagents[0]?.title, "@Reviewer");
+          assert.equal(p.subagents[0]?.prompt, "Check this result.");
+        }),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_COMPLETE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /^(?![\s\S]*LOOK_FOR_COUNTEREXAMPLES)[\s\S]*REVIEW_COMPLETE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.subagents[0]?.result, "REVIEW_COMPLETE");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "a queued edit cannot change the Bot, its revision, or an ordinary message's recipient",
+    () => {
+      const parent = Thread.ref("bot-recipients");
+      const original = "Review my design.";
+      return withBot(
+        Story.runningTurn(parent, "Start with this."),
+        Story.when(
+          Thread.queue(parent, original, { context }),
+          Thread.queue(parent, "Ordinary message."),
+        ),
+        Story.when(
+          Thread.editQueued(parent, 0, {
+            text: original,
+            context: { ...context, botId: "another" },
+          }),
+        ),
+        Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
+        Story.when(
+          Thread.editQueued(parent, 0, { text: original, context: { ...context, botRevision: 3 } }),
+        ),
+        Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
+        Story.when(
+          Thread.editQueued(parent, 0, {
+            text: original,
+            context: { version: 1, records: [], botId: bot.id },
+          }),
+        ),
+        Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
+        Story.when(Thread.editQueued(parent, 1, { text: original, context })),
+        Story.rejected("OrchestratorCommandRejectedError", /Cancel and resend/),
+        Story.when(Thread.cancelQueued(parent, 0)),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, "Ordinary message."),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => assert.isEmpty(p.subagents)),
+      );
+    },
+  );
+
+  it.effect("does not run a changed Bot's task on the original assistant", () => {
+    const parent = Thread.ref("bot-changed");
+    return withBot(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "Check this.", { context: { ...context, botRevision: 1 } })),
+      Story.runs(parent, ["failed"]),
+      Story.projection(parent, (p) => {
+        assert.isEmpty(p.subagents);
+        assert.isTrue(
+          p.turnItems.some((item) => item.type === "error" && item.title === "Bot unavailable"),
+        );
+      }),
+      Story.when(Thread.send(parent, "Normal follow-up.")),
+      Story.turnStarts(parent, /^(?![\s\S]*Check this\.)[\s\S]*Normal follow-up\./),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
+
+  it.effect("can start with a Bot and later quote its name without delegating again", () => {
+    const parent = Thread.ref("first-bot-message");
+    const parentRun = derive.run({ threadId: parent, ordinal: 1 });
+    const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${parentRun}`) });
+    return Story.make({
+      name: "first-bot-message",
+      settings: { botProfiles: [bot] },
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.when(
+        Thread.create(parent, {
+          initialMessage: {
+            messageId: MessageId.make("first-request"),
+            text: "Look over the data.",
+            context,
+            attachments: [],
+          },
+        }),
+      ),
+      Story.turnStarts(child, /LOOK_FOR_COUNTEREXAMPLES[\s\S]*Look over the data/),
+      Story.emit(Provider.assistantMessage(child, "Needs more data.")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, taskReference),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "Explain @Reviewer in plain text.")),
+      Story.turnStarts(parent, "Explain @Reviewer in plain text."),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => assert.lengthOf(p.subagents, 1)),
+    );
+  });
 
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");

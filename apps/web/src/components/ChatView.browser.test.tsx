@@ -1,3 +1,4 @@
+import appCss from "../index.css?inline";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -27,7 +28,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -1794,4 +1799,92 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("bot choices are explicit, scoped to one send and don't copy the profile into chat", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1240, 820);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("bot-mention", 1);
+  const save = vi.fn(({ patch }: { patch: ServerSettingsPatch }) =>
+    Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] }),
+  );
+  using _settings = answerRpc(WS_METHODS.serverUpdateSettings, save);
+  const reviewer = {
+    id: "review-id",
+    revision: 3,
+    avatar: "🔎",
+    name: "Reviewer",
+    prompt: "Check the evidence.",
+    skills: ["verification"],
+    memory: "Shared rule",
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: { botProfiles: [reviewer] },
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "New bot" }).click();
+  await page.getByRole("button", { name: "Independent reviewer" }).click();
+  await page.getByText("Skills and memory", { exact: true }).click();
+  await page.getByLabelText("Skills", { exact: true }).fill("verification, data-analysis");
+  await page
+    .getByLabelText("Bot memory", { exact: true })
+    .fill("Verify both models used the same tuning budget.");
+  await page.getByLabelText("Name", { exact: true }).click();
+  await expect
+    .element(page.getByLabelText("Name", { exact: true }))
+    .toHaveValue("Independent reviewer");
+  await page.getByRole("button", { name: "Create bot" }).click();
+  await vi.waitFor(() =>
+    expect(save.mock.calls[0]?.[0].patch).toMatchObject({
+      botProfiles: [
+        reviewer,
+        {
+          name: "Independent reviewer",
+          skills: ["verification", "data-analysis"],
+          memory: "Verify both models used the same tuning budget.",
+        },
+      ],
+      botProfilesBase: [{ botId: reviewer.id, botRevision: reviewer.revision }],
+    }),
+  );
+  await page.getByRole("button", { name: "Ask Reviewer", exact: true }).click();
+  const remove = page.getByRole("button", { name: "Remove bot from this message" });
+  await remove.click();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("@Review");
+  await page.getByRole("option", { name: /Reviewer/ }).click();
+  await expect.element(remove).toBeVisible();
+  await userEvent.keyboard("Review this");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "Review this",
+        context: expect.objectContaining({ botId: reviewer.id, botRevision: reviewer.revision }),
+      }),
+    ),
+  );
+  expect(JSON.stringify(dispatchedCommands())).not.toContain(reviewer.memory);
+  await expect.element(remove).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Ordinary follow-up{Enter}");
+  await vi.waitFor(() => {
+    const followUp = dispatchedCommands().find(
+      (command) => command.type === "message.dispatch" && command.text === "Ordinary follow-up",
+    );
+    expect(followUp).toBeDefined();
+    expect(followUp).not.toHaveProperty("context.botId");
+  });
 });

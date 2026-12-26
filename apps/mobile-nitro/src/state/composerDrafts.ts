@@ -1,3 +1,4 @@
+import { BotSelection } from "@t3tools/contracts/bots";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ForwardCompatibleArray,
@@ -62,6 +63,7 @@ const NewChatPicks = Schema.Struct({
 });
 
 export interface ComposerDraft {
+  readonly botSelection?: BotSelection;
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
@@ -84,6 +86,7 @@ export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean 
 }
 
 const SavedDraft = Schema.Struct({
+  botSelection: Schema.optional(BotSelection),
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
@@ -116,6 +119,7 @@ export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
+  readonly botSelection?: BotSelection | undefined;
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
@@ -155,6 +159,7 @@ function load() {
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
+            ...(draft.botSelection ? { botSelection: draft.botSelection } : {}),
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
@@ -193,18 +198,22 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+      for (const { key, text, records, botSelection } of [...unsentMessages].reverse()) {
+        const merged = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+        current[key] = botSelection && !merged.botSelection ? { ...merged, botSelection } : merged;
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
+          isEmptyComposerDraft(draft) &&
+          !draft.newChatPicks?.attachments.length &&
+          !draft.botSelection
             ? []
             : [
                 [
                   key,
                   {
                     text: draft.text,
+                    ...(draft.botSelection ? { botSelection: draft.botSelection } : {}),
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
                     // One draft over the limit would stop the save of all of them.
@@ -291,6 +300,12 @@ export function forgetNewChatTarget(key: string): void {
   update(key, ({ text, records }) => ({ text, records }));
 }
 
+export function setComposerBot(key: string, botSelection: BotSelection | undefined): void {
+  update(key, ({ botSelection: _existing, ...draft }) =>
+    botSelection ? { ...draft, botSelection } : draft,
+  );
+}
+
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
   update(key, (draft) => ({ ...draft, text }));
@@ -326,8 +341,11 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
-  update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
+  if (draft.text === "" && draft.records.length === 0 && !draft.botSelection) return;
+  update(key, ({ text: _text, records: _records, botSelection: _botSelection, ...newChat }) => ({
+    ...EMPTY_DRAFT,
+    ...newChat,
+  }));
 }
 
 /** Keeps a sent message in the file, though its composer is clear, until the returned call. */
@@ -335,8 +353,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  botSelection?: BotSelection,
 ): () => void {
-  const message = { key, text, records };
+  const message = { key, text, records, botSelection };
   unsentMessages.add(message);
   scheduleSave();
   return () => {

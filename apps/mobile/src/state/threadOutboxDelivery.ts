@@ -437,6 +437,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       );
       updateComposerDraftSettings(draftKey, {
         ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+        ...(kept.botSelection ? { botSelection: kept.botSelection } : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -559,6 +560,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           ? { interactionMode: queuedMessage.interactionMode }
           : {}),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+        ...(queuedMessage.botSelection ? { botSelection: queuedMessage.botSelection } : {}),
         ...(queuedMessage.creation
           ? {
               workspaceSelection: {
@@ -907,6 +909,18 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    if (
+      queuedMessage.botSelection &&
+      !serverConfig.settings.botProfiles?.some(
+        (bot) =>
+          bot.id === queuedMessage.botSelection?.botId &&
+          bot.revision === queuedMessage.botSelection.botRevision,
+      )
+    )
+      return yield* restoreQueuedMessage(
+        queuedMessage,
+        initialMessages(msg("Bot changed or unavailable. Select it again or remove it.")),
+      );
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
@@ -1093,6 +1107,7 @@ export function createThreadOutboxDelivery(): {
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+        ...queuedMessage.botSelection,
         resendAfterSocketLoss: false,
       },
     });
@@ -1135,6 +1150,18 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    if (
+      queuedMessage.botSelection &&
+      !serverConfig.settings.botProfiles?.some(
+        (bot) =>
+          bot.id === queuedMessage.botSelection?.botId &&
+          bot.revision === queuedMessage.botSelection.botRevision,
+      )
+    )
+      return yield* restoreQueuedMessage(
+        queuedMessage,
+        initialMessages(msg("Bot changed or unavailable. Select it again or remove it.")),
+      );
     const settings = resolveQueuedThreadSettings(
       queuedMessage,
       {
@@ -1271,6 +1298,7 @@ export function createThreadOutboxDelivery(): {
           messageId: queuedMessage.messageId,
           createdAt: queuedMessage.createdAt,
           titleText: queuedMessage.text,
+          ...(queuedMessage.botSelection ? { botSelection: queuedMessage.botSelection } : {}),
           ...serializeComposerMessageForServer(
             trimMessageText(queuedMessage.text),
             uploadedComposerContext(

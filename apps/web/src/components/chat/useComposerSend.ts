@@ -8,6 +8,7 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
+import { BOT_NOT_AVAILABLE, clearSelectedBot, isCurrentBot, readSelectedBot } from "./botSelection";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -643,6 +644,19 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // Answering a question or approval uses the current agent, even with a bot armed.
+    const canAddressBot =
+      !directAnnotation &&
+      !activePendingUserInput &&
+      (sendCtx?.shownPendingApprovalIds.length ?? 0) === 0;
+    const bot = canAddressBot ? readSelectedBot(composerDraftTarget) : undefined;
+    if (bot && startsSideChat) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Remove the bot or the side chat command before sending.")),
+      });
+      return;
+    }
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
@@ -1070,6 +1084,17 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    if (
+      bot &&
+      !isCurrentBot(
+        bot,
+        environmentId,
+        readEnvironmentPresentation(environmentId)?.serverConfig?.settings.botProfiles,
+      )
+    ) {
+      toastManager.add({ type: "warning", title: m(BOT_NOT_AVAILABLE) });
+      return;
+    }
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
@@ -1271,6 +1296,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (canAddressBot && readSelectedBot(composerDraftTarget) !== bot) return true;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1535,6 +1561,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
+        bot,
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1750,6 +1777,7 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
+          ...(bot ? { botId: bot.botId, botRevision: bot.botRevision } : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
@@ -1804,6 +1832,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         // Like the fresh-session arm, a toggle made during this send belongs to the next message.
         if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
+        if (bot) clearSelectedBot(composerDraftTarget, bot);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {

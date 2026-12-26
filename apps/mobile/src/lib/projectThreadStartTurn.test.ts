@@ -25,6 +25,7 @@ describe("project thread title", () => {
       projectId: ProjectId.make("project"),
       projectCwd: "/workspace",
       threadId: "image-thread",
+      botSelection: { botId: "reviewer", botRevision: 3 },
       commandId: "image-command",
       messageId: "image-message",
       createdAt: "2026-09-04T00:00:00Z",
@@ -42,6 +43,7 @@ describe("project thread title", () => {
     const input = buildProjectThreadStartTurnInput(spec);
 
     expect(input.titleSeed).toBe(title);
+    expect(input).toMatchObject(spec.botSelection);
     expect(input.bootstrap.createThread.title).toBe(input.titleSeed);
     expect(input.message.attachments).toEqual(uploadedAttachments);
     expect(input.message.text).toBe(wire.text);

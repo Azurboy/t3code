@@ -994,6 +994,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
+    id: "bot-profiles",
+    title: msg("Bots"),
+    to: "/settings/chat",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("bot profile instructions skills memory template assistant")],
+  },
+  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",

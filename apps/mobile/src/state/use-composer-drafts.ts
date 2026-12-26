@@ -1,3 +1,4 @@
+import { BotSelection } from "@t3tools/contracts/bots";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -542,6 +543,7 @@ export interface ComposerDraft {
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
+  readonly botSelection?: BotSelection;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
   /** A new task started from a group heading: its thread joins this group. */
@@ -585,6 +587,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "modelSelection"
   | "runtimeMode"
   | "interactionMode"
+  | "botSelection"
   | "freshContext"
   | "workspaceSelection"
   | "project"
@@ -622,6 +625,7 @@ const ComposerDraftSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
+  botSelection: Schema.optional(BotSelection),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   group: Schema.optional(ThreadGroupSchema),
@@ -848,6 +852,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
+    draft.botSelection === undefined &&
     draft.workspaceSelection === undefined
   );
 }
@@ -2011,6 +2016,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
       ...destination,
       text: source.text,
       attachments: source.attachments,
+      botSelection: source.botSelection,
       ...(source.context === undefined ? {} : { context: source.context }),
     });
     return clearComposerDraftContentState(moved, from);
@@ -2032,6 +2038,7 @@ export function clearComposerDraftContentState(
   }
   const {
     importedShareIds: _importedShareIds,
+    botSelection: _botSelection,
     context: _context,
     modelSelection,
     workspaceSelection,
@@ -2202,6 +2209,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
+    a.botSelection === b.botSelection &&
     a.workspaceSelection === b.workspaceSelection
   );
 }
@@ -2231,6 +2239,7 @@ export function undoComposerDraftMergeState(
       | "modelSelection"
       | "runtimeMode"
       | "interactionMode"
+      | "botSelection"
       | "freshContext"
       | "workspaceSelection",
   >(
@@ -2253,6 +2262,7 @@ export function undoComposerDraftMergeState(
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
+    botSelection: undoSetting("botSelection"),
     workspaceSelection: undoSetting("workspaceSelection"),
   };
   return withComposerDraft(current, draftKey, draft);

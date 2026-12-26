@@ -1,3 +1,5 @@
+import { matchBotProfiles } from "@t3tools/client-runtime/bots";
+import type { BotProfile } from "@t3tools/contracts/bots";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -95,6 +97,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  botProfiles,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -117,6 +120,7 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  readonly botProfiles: readonly BotProfile[];
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -230,6 +234,13 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...matchBotProfiles(botProfiles, pathTriggerQuery).map((bot) => ({
+          id: `bot:${bot.id}`,
+          type: "bot" as const,
+          bot,
+          label: bot.name,
+          description: gt`Bot`,
+        })),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

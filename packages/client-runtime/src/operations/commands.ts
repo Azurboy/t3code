@@ -217,6 +217,8 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly botId?: string;
+  readonly botRevision?: number;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -902,7 +904,15 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     input.message.attachments,
   );
   const context = remapComposerContextAttachments(
-    input.message.context,
+    input.botId === undefined
+      ? input.message.context
+      : {
+          version: 1,
+          records: [],
+          ...input.message.context,
+          botId: input.botId,
+          botRevision: input.botRevision,
+        },
     input.message.attachments,
     attachments,
   );

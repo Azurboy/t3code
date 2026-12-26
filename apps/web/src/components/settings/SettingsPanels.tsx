@@ -99,7 +99,10 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import type { BotProfile } from "@t3tools/contracts/bots";
+import { BotEditor } from "../BotEditor";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -1330,6 +1333,61 @@ export function GeneralSettingsPanel() {
   );
 }
 
+function BotSettingsRow() {
+  const context = useOptionalSettingsScope();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const [editing, setEditing] = useState<"new" | BotProfile | null>(null);
+  const target = context?.target;
+  const bots = target?.settings.botProfiles;
+  if (
+    !target ||
+    bots == null ||
+    context?.scope.kind === "project" ||
+    context?.scope.kind === "checkout"
+  )
+    return null;
+  const single = context?.targets.length === 1;
+  return (
+    <>
+      <SettingsRow
+        {...setting("bot-profiles")}
+        serverScoped
+        settingKeys={["botProfiles"]}
+        description={
+          single
+            ? gt`Type @ in a chat to choose a bot on this machine.`
+            : gt`Select a single machine to manage its bots.`
+        }
+        control={
+          <Menu>
+            <MenuTrigger render={<Button size="sm" variant="outline" disabled={!single} />}>
+              {gt`Manage bots`}
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => setEditing("new")}>{gt`New bot`}</MenuItem>
+              {bots.map((bot) => (
+                <MenuItem key={bot.id} onClick={() => setEditing(bot)}>
+                  <span aria-hidden>{bot.avatar}</span>
+                  <bdi className="max-w-60 truncate">{bot.name}</bdi>
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        }
+      />
+      {editing && single ? (
+        <BotEditor
+          key={target.environmentId}
+          environmentId={target.environmentId}
+          {...(editing === "new" ? {} : { bot: editing })}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function ChatSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1349,6 +1407,7 @@ export function ChatSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="composer" title={gt`Composer`}>
+        <BotSettingsRow />
         <SettingsRow
           {...setting("composer-rich-text")}
           description={gt`Show formatted Markdown as you type.`}

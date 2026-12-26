@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -383,6 +384,34 @@ function UserVideoAttachment({
     </div>
   ) : (
     player
+  );
+}
+
+function BotAttribution({
+  environmentId,
+  botId,
+  revision,
+}: {
+  environmentId: EnvironmentId;
+  botId: string;
+  revision: number | undefined;
+}) {
+  const gt = useGT();
+  const bot = useAtomValue(serverEnvironment.settingsValueAtom(environmentId), (settings) =>
+    settings?.botProfiles?.find((profile) => profile.id === botId),
+  );
+  return (
+    <p className="me-1 flex max-w-full items-center gap-1 text-xs text-muted-foreground">
+      {bot ? (
+        <>
+          <span aria-hidden>{bot.avatar}</span>
+          <bdi className="truncate">@{bot.name}</bdi>
+        </>
+      ) : (
+        <T>Bot</T>
+      )}
+      {revision ? <span className="shrink-0 text-2xs">{gt`Version ${{ revision }}`}</span> : null}
+    </p>
   );
 }
 
@@ -1149,6 +1178,13 @@ function UserTimelineRow({
       className="group @container flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
+      {row.message.context?.botId && ctx.activeThreadEnvironmentId ? (
+        <BotAttribution
+          environmentId={ctx.activeThreadEnvironmentId}
+          botId={row.message.context.botId}
+          revision={row.message.context.botRevision}
+        />
+      ) : null}
       {userMessage.attribution === "t3code" ? (
         <p
           className="me-1 text-2xs text-muted-foreground/70"

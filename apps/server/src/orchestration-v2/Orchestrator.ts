@@ -8796,6 +8796,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (command.context?.botId !== undefined || command.context?.botRevision !== undefined) {
+      const { thread } = projection;
+      const childStart =
+        command.createdBy === "agent" &&
+        (command.creationSource === "server" || command.creationSource === "mcp") &&
+        thread.lineage.relationshipToParent === "subagent" &&
+        command.senderThreadId === thread.lineage.parentThreadId &&
+        projection.runs.length === 0;
+      if (
+        command.context.botId === undefined ||
+        command.context.botRevision === undefined ||
+        (command.createdBy !== "user" && !childStart) ||
+        command.context.guest !== undefined ||
+        command.linkedSender !== undefined ||
+        command.notification !== undefined ||
+        command.outputSchema !== undefined ||
+        (thread.linkOrigin != null && !thread.linkOrigin.adopted) ||
+        isProviderNativeSubagentThread(thread) ||
+        isSlashCommand(command)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Use a local Bot with a regular message in an interactive thread.",
+        });
+      }
+    }
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -9347,7 +9374,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const output = outputSchema === undefined ? {} : { outputSchema };
     if (
-      (freshContext || command.outputSchema !== undefined) &&
+      (freshContext ||
+        command.outputSchema !== undefined ||
+        command.context?.botId !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -11927,6 +11956,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      let botMessage: OrchestrationV2ConversationMessage | undefined;
+      if (command.botId !== undefined || command.botRevision !== undefined) {
+        const { thread } = parentProjection;
+        if (
+          command.botId === undefined ||
+          command.botRevision === undefined ||
+          command.createdBy !== "agent" ||
+          (command.creationSource !== "server" && command.creationSource !== "mcp") ||
+          (thread.linkOrigin != null && !thread.linkOrigin.adopted)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Bot delegation requires a local Bot and its revision.",
+          });
+        }
+        if (command.creationSource === "server") {
+          botMessage = (yield* projectionStore
+            .getMessagesById(thread.id, [parentRun.userMessageId])
+            .pipe(mapDispatchError(command))).get(parentRun.userMessageId);
+          if (
+            parentRun.status !== "starting" ||
+            parentRun.rootNodeId !== command.parentNodeId ||
+            botMessage?.createdBy !== "user" ||
+            botMessage.context?.botId !== command.botId ||
+            botMessage.context.botRevision !== command.botRevision
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "This message is no longer waiting for the selected Bot.",
+            });
+          }
+        }
+      }
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -12089,7 +12153,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
-        attachments: [],
+        attachments: botMessage?.attachments ?? [],
+        ...(command.botId === undefined
+          ? {}
+          : {
+              context: {
+                version: 1 as const,
+                records: botMessage?.context?.records ?? [],
+                botId: command.botId,
+                botRevision: command.botRevision,
+              },
+            }),
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined
@@ -12143,6 +12217,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: spawnTransfer,
       });
+      if (botMessage !== undefined) {
+        const attempt = parentProjection.attempts.find(
+          (entry) => entry.id === parentRun.activeAttemptId,
+        );
+        const providerThread = parentProjection.providerThreads.find(
+          (entry) => entry.id === parentRun.providerThreadId,
+        );
+        if (attempt === undefined || providerThread === undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The Bot request lost its parent turn.",
+          });
+        }
+        const owner = {
+          threadId: command.parentThreadId,
+          runId: parentRun.id,
+          nodeId: parentNode.id,
+          providerInstanceId: parentRun.providerInstanceId,
+          occurredAt: now,
+        };
+        const settled = { status: "completed" as const, startedAt: now, completedAt: now };
+        yield* emitEvent({ ...owner, type: "run.updated", payload: { ...parentRun, ...settled } });
+        yield* emitEvent({
+          ...owner,
+          type: "run-attempt.updated",
+          payload: { ...attempt, ...settled },
+        });
+        yield* emitEvent({
+          ...owner,
+          type: "node.updated",
+          payload: { ...parentNode, ...settled },
+        });
+        yield* emitEvent({
+          ...owner,
+          type: "provider-thread.updated",
+          payload: {
+            ...providerThread,
+            status: providerThread.nativeThreadRef === null ? "not_loaded" : "idle",
+            updatedAt: now,
+          },
+        });
+      }
     },
   );
 
@@ -14568,6 +14685,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A message that starts a fresh session can't steer the current turn.",
       });
     }
+    if (queuedMessage.context?.botId !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A message for a Bot needs its own turn.",
+      });
+    }
     // Steering joins a turn that was not asked for this message's result, so it would be lost.
     if (queuedRun.outputSchema !== undefined) {
       return yield* new OrchestratorDispatchError({
@@ -15033,6 +15157,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A guest's message cannot be edited. Cancel it instead.",
       });
     }
+    const recipient = queuedMessage.context;
+    if (
+      (command.context?.botId !== undefined || command.context?.botRevision !== undefined) &&
+      (command.context.botId !== recipient?.botId ||
+        command.context.botRevision !== recipient?.botRevision)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cancel and resend the queued message to change or clear its Bot.",
+      });
+    }
+    if (
+      (recipient?.botId !== undefined || recipient?.botRevision !== undefined) &&
+      (recipient.botId === undefined ||
+        recipient.botRevision === undefined ||
+        queuedRun.outputSchema !== undefined ||
+        isSlashCommand({
+          text: command.text,
+          attachments: command.attachments ?? queuedMessage.attachments,
+        }))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A Bot needs a regular message and a valid selection.",
+      });
+    }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
     yield* ensureGoalCommandSupported(
       command,
@@ -15065,10 +15217,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
-      (isSlashCommand({
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
+      (recipient?.botId !== undefined ||
+        isSlashCommand({
+          text: command.text,
+          attachments: command.attachments ?? queuedMessage.attachments,
+        }) ||
         (yield* limitForbidsParkedSteer))
     ) {
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
@@ -15087,6 +15240,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
+    // Attachment editors rebuild records only. The original recipient stays pinned on both rows.
+    const editedContext =
+      command.context === undefined
+        ? {}
+        : {
+            context: { ...recipient, version: 1 as const, records: command.context.records },
+          };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
@@ -15099,7 +15259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...editedContext,
         updatedAt: now,
       }),
     });
@@ -15115,7 +15275,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...editedContext,
           updatedAt: now,
         }),
       });
@@ -19516,6 +19676,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
+        if (
+          command.guestMessageId !== undefined &&
+          (command.context?.botId !== undefined || command.context?.botRevision !== undefined)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Guest messages cannot delegate to a Bot.",
+          });
+        }
         const guestSend =
           command.guestMessageId === undefined
             ? undefined

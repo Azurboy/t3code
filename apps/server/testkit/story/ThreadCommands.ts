@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
@@ -110,6 +111,7 @@ const delegatedTask = (
   );
 
 interface SendOptions {
+  readonly context?: OrchestrationMessageContext;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
@@ -140,6 +142,7 @@ const dispatchMessage = (
   threadId,
   messageId: ctx.nextMessageId(prefix),
   text,
+  ...(options.context === undefined ? {} : { context: options.context }),
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
@@ -170,6 +173,10 @@ export const Thread = {
       readonly interactionMode?: ProviderInteractionMode;
       readonly branch?: string;
       readonly worktreePath?: string;
+      readonly initialMessage?: Extract<
+        OrchestrationV2Command,
+        { type: "thread.create" }
+      >["initialMessage"];
       readonly importedNativeThread?: Extract<
         OrchestrationV2Command,
         { type: "thread.create" }
@@ -191,6 +198,7 @@ export const Thread = {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
+        ...(options.initialMessage === undefined ? {} : { initialMessage: options.initialMessage }),
         ...(options.importedNativeThread === undefined
           ? {}
           : { importedNativeThread: options.importedNativeThread }),
@@ -395,6 +403,7 @@ export const Thread = {
     indexOrRunId: number | RunId,
     input: {
       readonly text: string;
+      readonly context?: OrchestrationMessageContext;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
@@ -413,6 +422,7 @@ export const Thread = {
         threadId: tid,
         runId,
         text: input.text,
+        ...(input.context === undefined ? {} : { context: input.context }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
       };

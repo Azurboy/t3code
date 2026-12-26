@@ -57,6 +57,7 @@ export function AttachButton(props: {
   readonly onPick: (source: "media" | "camera" | "files") => void;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
+  readonly onOpenBots?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -64,6 +65,17 @@ export function AttachButton(props: {
     ...MEDIA_MENU,
     ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
+    ...(props.onOpenBots
+      ? [
+          {
+            id: "bots",
+            title: msg("Bots"),
+            group: "",
+            on: false,
+            systemImage: "person.crop.circle",
+          } as const,
+        ]
+      : []),
   ];
   return (
     <View
@@ -87,6 +99,7 @@ export function AttachButton(props: {
           onSelect={(id) => {
             const item = items.find((candidate) => candidate.id === id);
             if (item?.id === "secret") props.onAddSecret?.();
+            else if (item?.id === "bots") props.onOpenBots?.();
             else if (item !== undefined) props.onPick(item.id);
           }}
         />

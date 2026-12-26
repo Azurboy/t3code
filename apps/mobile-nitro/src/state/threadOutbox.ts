@@ -1,3 +1,4 @@
+import { BotSelection } from "@t3tools/contracts/bots";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -60,6 +61,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 const OUTBOX_FILE = "thread-outbox.json";
 
 const QueuedNewChat = Schema.Struct({
+  botSelection: Schema.optional(BotSelection),
   environmentId: EnvironmentId,
   pairingId: Schema.optional(Schema.String),
   threadId: ThreadId,
@@ -358,6 +360,19 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
+    if (chat.botSelection) {
+      const profiles = appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId))
+        ?.settings.botProfiles;
+      if (
+        !profiles?.some(
+          (bot) =>
+            bot.id === chat.botSelection?.botId && bot.revision === chat.botSelection.botRevision,
+        )
+      ) {
+        await fail(chat, mNow(msg("Bot changed or unavailable. Select it again or remove it.")));
+        return;
+      }
+    }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
@@ -386,6 +401,7 @@ async function deliver(chat: QueuedNewChat) {
           },
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,
+          ...chat.botSelection,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
           bootstrap: {

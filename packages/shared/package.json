@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./orca/botSearch": "./src/orca/botSearch.ts",
+    "./orca/botSoul": "./src/orca/botSoul.ts",
+    "./bots": "./src/bots.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",

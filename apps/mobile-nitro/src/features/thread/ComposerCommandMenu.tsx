@@ -1,3 +1,5 @@
+import { matchBotProfiles } from "@t3tools/client-runtime/bots";
+import type { BotProfile } from "@t3tools/contracts/bots";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -92,6 +94,7 @@ import { randomUUID } from "../../platform/native.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
 import {
   addComposerDraftRecord,
+  setComposerBot,
   composerDraftContext,
   readComposerDraft,
   setFreshSessionPending,
@@ -121,6 +124,13 @@ const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
 
 type CommandItem =
+  | {
+      readonly id: string;
+      readonly type: "bot";
+      readonly bot: BotProfile;
+      readonly label: string;
+      readonly description: string;
+    }
   | {
       readonly id: string;
       readonly type: "model-picker";
@@ -498,6 +508,7 @@ function replacementFor(item: CommandItem): string {
       return `/${item.command.name} `;
     case "model":
       return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+    case "bot":
     case "model-picker":
       return "";
   }
@@ -666,6 +677,8 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
+  if (item.type === "bot")
+    return <Icon name="person.crop.circle" size={14} color={theme.iconSubtle} />;
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
@@ -749,7 +762,7 @@ function Row(props: {
           color={theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
+          layout={{ flexShrink: item.type === "thread" || item.type === "bot" ? 1 : 0 }}
         >
           {item.label}
         </Text>
@@ -788,6 +801,7 @@ function MenuPopover(props: {
   readonly onEdit: ComposerMenuEdit;
   readonly onSettle: ComposerMenuSettle;
   readonly onExpandSkill: ComposerSkillExpand;
+  readonly botProfiles: readonly BotProfile[] | null | undefined;
   readonly onAddSecret: (() => void) | null;
 }) {
   const theme = useTheme();
@@ -884,6 +898,13 @@ function MenuPopover(props: {
               }${entry.title}`,
             }))
           : [
+              ...matchBotProfiles(props.botProfiles ?? [], pathQuery).map((bot): CommandItem => ({
+                type: "bot",
+                id: `bot:${bot.id}`,
+                label: `${bot.avatar} ${bot.name}`,
+                description: m(msg("Bot")),
+                bot,
+              })),
               ...matchComposerThreadItems(
                 {
                   shells,
@@ -956,6 +977,16 @@ function MenuPopover(props: {
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
+      case "bot":
+        if (
+          trigger.kind === "path" &&
+          props.botProfiles?.some(
+            (bot) => bot.id === item.bot.id && bot.revision === item.bot.revision,
+          ) &&
+          props.onEdit(trigger, "", props.draftKey)
+        )
+          setComposerBot(props.draftKey, { botId: item.bot.id, botRevision: item.bot.revision });
+        return;
       case "thread": {
         const shell = shells.find(
           (candidate) =>
@@ -1121,6 +1152,7 @@ export const ComposerCommandMenu = memo(
     /** Must keep its identity across renders. */
     readonly onExpandSkill: ComposerSkillExpand;
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
+    readonly botProfiles: readonly BotProfile[] | null | undefined;
     readonly onAddSecret: (() => void) | null;
   }) {
     const { picks, local, project, cwd } = props;
@@ -1170,6 +1202,7 @@ export const ComposerCommandMenu = memo(
         onEdit={props.onEdit}
         onSettle={props.onSettle}
         onExpandSkill={props.onExpandSkill}
+        botProfiles={props.botProfiles}
         onAddSecret={props.onAddSecret}
       />
     );
@@ -1192,6 +1225,7 @@ export const ComposerCommandMenu = memo(
       previous.onSettle === next.onSettle &&
       previous.onExpandSkill === next.onExpandSkill &&
       previous.onAddSecret === next.onAddSecret &&
+      previous.botProfiles === next.botProfiles &&
       previous.draftKey === next.draftKey &&
       previous.picks === next.picks &&
       previous.local === next.local &&

@@ -1,5 +1,6 @@
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { BotProfile } from "@t3tools/contracts/bots";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -54,7 +55,11 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  readonly settings?: {
+    readonly backgroundCompactionEnabled?: boolean;
+    readonly botProfiles?: ReadonlyArray<BotProfile>;
+    readonly disabledSkills?: ReadonlyArray<string>;
+  };
 }
 
 export interface StoryRunner<Key extends string> {

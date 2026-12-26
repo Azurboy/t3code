@@ -271,6 +271,8 @@ describe("V2 environment commands", () => {
 
       yield* startThreadTurn({
         commandId: CommandId.make("launch-existing-worktree"),
+        botId: "review",
+        botRevision: 3,
         threadId: v2ThreadId,
         message: {
           messageId: MessageId.make("message-existing-worktree"),
@@ -297,6 +299,7 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(launches[0]).toMatchObject({
+        initialMessage: { context: { version: 1, records: [], botId: "review", botRevision: 3 } },
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
@@ -326,6 +329,8 @@ describe("V2 environment commands", () => {
       ] as const) {
         yield* startThreadTurn({
           commandId: CommandId.make(`command-${mode}`),
+          botId: "review",
+          botRevision: 2,
           threadId: v2ThreadId,
           message: {
             messageId: MessageId.make(`message-${mode}`),
@@ -342,6 +347,7 @@ describe("V2 environment commands", () => {
         expect(commands.at(-1)).toMatchObject({
           type: "message.dispatch",
           titleSeed: mode,
+          context: { version: 1, records: [], botId: "review", botRevision: 2 },
           dispatchMode: { type: expectedType },
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
         });

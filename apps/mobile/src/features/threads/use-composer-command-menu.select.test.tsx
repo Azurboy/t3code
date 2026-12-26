@@ -230,6 +230,58 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
+it("only binds an explicitly selected Bot at its current revision and keeps the prompt out of the text", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const onPickBot = vi.fn();
+  const onChangeDraftMessage = vi.fn();
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe({ revision }: { revision: number }) {
+    menu = useComposerCommandMenu({
+      draftMessage: "Check this @审查",
+      ownerKey: "draft",
+      environmentId: EnvironmentId.make("env"),
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      botProfiles: [
+        {
+          id: "reviewer",
+          name: "独立审查",
+          avatar: "🔎",
+          revision,
+          prompt: "Check the original evidence",
+          skills: [],
+          memory: "",
+        },
+      ],
+      onPickBot,
+      onChangeDraftMessage,
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Probe revision={1} />));
+    const old = menu?.items.find((item) => item.type === "bot");
+    if (!old) throw new Error("Missing Bot");
+    await act(async () => root.render(<Probe revision={2} />));
+    await act(async () => menu?.onSelect(old));
+    expect(onPickBot).not.toHaveBeenCalled();
+    expect(onChangeDraftMessage).not.toHaveBeenCalled();
+    const current = menu?.items.find((item) => item.type === "bot");
+    if (!current) throw new Error("Missing current Bot");
+    await act(async () => menu?.onSelect(current));
+    expect(onPickBot).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "reviewer", revision: 2 }),
+    );
+    expect(onChangeDraftMessage).toHaveBeenCalledExactlyOnceWith("Check this ");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("keeps an active @ search open when text changes before selection catches up", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;

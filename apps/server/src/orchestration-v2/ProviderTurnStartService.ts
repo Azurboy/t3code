@@ -33,6 +33,9 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { botTaskPrompt } from "@t3tools/shared/bots";
+import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -106,6 +109,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -473,6 +477,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
+  | ThreadManagementService
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProjectStore.ProjectStoreV2
@@ -513,6 +518,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const threads = yield* ThreadManagementService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1250,7 +1256,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const originalMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1282,6 +1288,82 @@ export const layer: Layer.Layer<
           });
         },
       );
+      let providerMessage = originalMessage;
+      const botId = originalMessage.context?.botId;
+      if (botId !== undefined || originalMessage.context?.botRevision !== undefined) {
+        const settings = yield* serverSettings.getSettings;
+        const bot = settings.botProfiles?.find((profile) => profile.id === botId);
+        const { thread } = projection;
+        const delegated =
+          originalMessage.createdBy === "agent" &&
+          (originalMessage.creationSource === "server" ||
+            originalMessage.creationSource === "mcp") &&
+          run.ordinal === 1 &&
+          thread.lineage.relationshipToParent === "subagent" &&
+          originalMessage.senderThreadId === thread.lineage.parentThreadId;
+        if (
+          bot === undefined ||
+          bot.revision !== originalMessage.context?.botRevision ||
+          originalMessage.context?.guest !== undefined ||
+          originalMessage.linkedSender !== undefined ||
+          (thread.linkOrigin != null && !thread.linkOrigin.adopted) ||
+          (!delegated && originalMessage.createdBy !== "user")
+        ) {
+          yield* settleStartFailure({
+            signal: "bot-unavailable",
+            title: "Bot unavailable",
+            error: new Error("Select an available Bot on this computer and send again."),
+          });
+          return;
+        }
+        if (!delegated) {
+          // The dispatch commits both the child and this local turn's settlement. Only the
+          // child executes the request. Its result wakes the parent through normal delivery.
+          const result = yield* threads
+            .dispatch({
+              type: "delegated_task.request",
+              commandId: CommandId.make(`bot:${run.id}`),
+              createdBy: "agent",
+              creationSource: "server",
+              parentThreadId: thread.id,
+              parentRunId: run.id,
+              parentNodeId: rootNode.id,
+              botId: bot.id,
+              botRevision: bot.revision,
+              task: originalMessage.text.trim() || "Review the attached material.",
+              title: `@${bot.name}`,
+              modelSelection: run.modelSelection,
+              runtimeMode: thread.runtimeMode,
+              interactionMode: thread.interactionMode,
+              completionWake: "always",
+            })
+            .pipe(Effect.result);
+          if (result._tag === "Failure") {
+            yield* settleStartFailure({
+              signal: "bot-dispatch-failed",
+              title: "Could not start the Bot",
+              error: result.failure,
+            });
+            return;
+          }
+          yield* launches.finish(attempt.id, false);
+          yield* turnAnalytics.runSettled({
+            runId,
+            status: "completed",
+            completedAt: yield* DateTime.now,
+            childrenRunning: true,
+          });
+          return;
+        }
+        const tools = applyThreadToolOverrides(
+          resolveProjectSettings(settings, thread.projectId).settings,
+          thread.toolOverrides,
+        );
+        providerMessage = {
+          ...originalMessage,
+          text: botTaskPrompt(bot, originalMessage.text, thread.projectId, tools.disabledSkills),
+        };
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -2315,7 +2397,14 @@ export const layer: Layer.Layer<
               ? []
               : (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
                   ...missedRunIds,
-                ])).flatMap((item) => ("skipped" in item ? [] : [item]));
+                ])).flatMap((item) =>
+                  "skipped" in item ||
+                  ("type" in item &&
+                    item.type === "user_message" &&
+                    item.context?.botId !== undefined)
+                    ? []
+                    : [item],
+                );
           const missedItems = missedHistory.filter(
             (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
           );
@@ -3122,6 +3211,7 @@ export const layer: Layer.Layer<
               .filter(
                 (item) =>
                   item.type === "user_message" &&
+                  item.context?.botId === undefined &&
                   item.runId !== null &&
                   unansweredRunIds.has(item.runId),
               )

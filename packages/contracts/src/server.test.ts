@@ -832,6 +832,16 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
   });
 
+  it("hides Bots on old servers while preserving first-time creation on compatible sparse replies", () => {
+    const { botProfiles: _, ...oldWire } = encodeServerSettingsJson(
+      DEFAULT_SERVER_SETTINGS,
+    ) as Record<string, unknown>;
+    expect(decodeServerSettingsUpdateResult(oldWire).botProfiles).toBeNull();
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} }).botProfiles,
+    ).toEqual([]);
+  });
+
   it("keeps prompt suggestions off for full settings from servers that predate them", () => {
     const { promptSuggestionsEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
       DEFAULT_SERVER_SETTINGS,

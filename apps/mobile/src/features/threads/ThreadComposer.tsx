@@ -1,3 +1,6 @@
+import type { BotProfile } from "@t3tools/contracts/bots";
+import { Chip } from "../../components/ui/Chip";
+import { ComposerBotsSheet } from "./ComposerBotsSheet";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -73,6 +76,7 @@ import {
   getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
+  updateComposerDraftSettings,
   waitForComposerContextImport,
 } from "../../state/use-composer-drafts";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -345,8 +349,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    botSelection,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const botProfiles =
+    queuedEdit === null && !props.redirectsApproval
+      ? props.serverConfig?.settings.botProfiles
+      : null;
+  const [botsForDraft, setBotsForDraft] = useState<string | null>(null);
+  const selectedBot =
+    botSelection &&
+    botProfiles?.find(
+      (bot) => bot.id === botSelection.botId && bot.revision === botSelection.botRevision,
+    );
+  const setBot = (bot?: BotProfile) =>
+    updateComposerDraftSettings(composerDraftKey, {
+      botSelection: bot ? { botId: bot.id, botRevision: bot.revision } : undefined,
+    });
+  const botError =
+    botSelection && !selectedBot
+      ? gt`Bot changed or unavailable. Select it again or remove it.`
+      : null;
   const ownsActiveDraft = () =>
     props.isDraft || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit?.edit.runId;
   const queuedEditAttachments =
@@ -527,6 +550,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onOpenModelPicker: settingsSheetPresentation.open,
     onOpenWrapped: () => (navigation as { navigate: (name: string) => void }).navigate("Wrapped"),
     modelOptions: mentionModelOptions,
+    botProfiles,
+    onPickBot: setBot,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     onForkLatest: props.onForkLatest,
@@ -709,6 +734,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
+    botError ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
@@ -825,6 +851,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return (
         !nativePasteSubmit.isPending() &&
         draft.text === draftAtSend.text &&
+        draft.botSelection === draftAtSend.botSelection &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
           (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
@@ -1008,6 +1035,31 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
+        {botSelection ? (
+          <View className="mb-2 flex-row items-center gap-2 px-2">
+            <Chip
+              label={selectedBot ? `${selectedBot.avatar} ${selectedBot.name}` : gt`Bot`}
+              trailingIcon="xmark"
+              accessibilityLabel={gt`Remove Bot`}
+              selected={!!selectedBot}
+              disabled={isEditorLocked}
+              onPress={() => setBot()}
+            />
+            {botError ? (
+              <Text className="flex-1 text-sm text-danger-foreground">{botError}</Text>
+            ) : null}
+          </View>
+        ) : null}
+        {botsForDraft === composerDraftKey && botProfiles ? (
+          <ComposerBotsSheet
+            key={composerDraftKey}
+            environmentId={props.environmentId}
+            selectedId={botSelection?.botId}
+            projectId={project?.id}
+            onPick={setBot}
+            onClose={() => setBotsForDraft(null)}
+          />
+        ) : null}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
@@ -1129,6 +1181,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                {...(botProfiles ? { onOpenBots: () => setBotsForDraft(composerDraftKey) } : {})}
                 {...(canAddSecret
                   ? {
                       onAddSecret: () =>

@@ -74,6 +74,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  MessagesSquareIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -292,6 +293,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+import { selectBot } from "./chat/botSelection";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
@@ -1612,6 +1614,44 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  const botTarget =
+    paletteRouteTarget?.kind === "server"
+      ? paletteRouteTarget.threadRef
+      : paletteRouteTarget?.draftId;
+  const bots = currentProjectEnvironmentId
+    ? serverConfigs.get(currentProjectEnvironmentId)?.settings.botProfiles
+    : null;
+  if (
+    botTarget &&
+    currentProjectEnvironmentId &&
+    bots?.length &&
+    readEnvironmentScope(currentProjectEnvironmentId, AuthOrchestrationOperateScope)
+  ) {
+    actionItems.push({
+      kind: "submenu",
+      value: "action:bot",
+      title: gt`Ask a bot`,
+      searchTerms: ["bot", "assistant", ...bots.map((bot) => bot.name)],
+      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <MessagesSquareIcon className={ADDON_ICON_CLASS} />,
+      groups: [
+        {
+          value: "bot:profiles",
+          label: gt`Bots`,
+          items: bots.map((bot) => ({
+            kind: "action" as const,
+            value: "bot:" + bot.id,
+            title: bot.name,
+            icon: <span className="truncate">{bot.avatar}</span>,
+            searchTerms: [bot.name],
+            run: async () => {
+              selectBot(botTarget, currentProjectEnvironmentId, bot);
+            },
+          })),
+        },
+      ],
+    });
+  }
 
   if (projects.length > 0) {
     const activeProjectTitle =

@@ -84,6 +84,7 @@ const {
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  setComposerBot,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
@@ -130,8 +131,15 @@ it("returns an edit left open at quit to its thread's composer only when that is
 
 it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
+  const botSelection = { botId: "reviewer", botRevision: 3 };
+  setComposerBot("env:backgrounded", botSelection);
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+  expect(JSON.parse(writeCacheFile.mock.lastCall![1])).toMatchObject({
+    drafts: { "env:backgrounded": { botSelection } },
+  });
+  clearComposerDraft("env:backgrounded");
+  expect(readComposerDraft("env:backgrounded").botSelection).toBeUndefined();
 });
 
 it("merges a draft it can read again into the new chat typed since, files included", async () => {

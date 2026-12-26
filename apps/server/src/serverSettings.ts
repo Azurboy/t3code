@@ -448,6 +448,43 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
+// Test the entire list under the settings write semaphore, including deletions. A second
+// device can otherwise roll back an unrelated Bot between opening and saving the editor.
+function checkBotProfiles(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+): Effect.Effect<void, ServerSettingsError> {
+  const next = patch.botProfiles;
+  const base = patch.botProfilesBase;
+  if (next === undefined && base === undefined) return Effect.void;
+  const saved = current.botProfiles ?? [];
+  if (
+    next !== undefined &&
+    base !== undefined &&
+    base.length === saved.length &&
+    saved.every(
+      ({ id, revision }, i) => base[i]?.botId === id && base[i]?.botRevision === revision,
+    ) &&
+    next.every((bot) => {
+      const before = saved.find(({ id }) => id === bot.id);
+      if (before === undefined) return bot.revision === 1;
+      return (
+        bot.revision === before.revision + 1 ||
+        (bot.revision === before.revision &&
+          bot.name === before.name &&
+          bot.avatar === before.avatar &&
+          bot.prompt === before.prompt &&
+          bot.memory === before.memory &&
+          bot.skills.length === before.skills.length &&
+          bot.skills.every((skill, i) => skill === before.skills[i]))
+      );
+    })
+  )
+    return Effect.void;
+  return Effect.fail(new ServerSettingsError({ settingsPath, operation: "bot-profiles-changed" }));
+}
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -493,12 +530,16 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettings,
     updateSettings: (patch, guard) =>
       updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (currentSettings) =>
+          checkBotProfiles(currentSettings, patch, "test settings").pipe(
+            Effect.map(() => applyServerSettingsPatch(currentSettings, patch)),
+          ),
         guard,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
+          yield* checkBotProfiles(currentSettings, patch, "test settings");
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
           const patched = applyServerSettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
@@ -1782,6 +1823,7 @@ const make = Effect.gen(function* () {
           const snapshot = yield* getMaterializedSettings;
           if (!guard(snapshot)) return snapshot;
         }
+        yield* checkBotProfiles(current, patch, settingsPath);
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(

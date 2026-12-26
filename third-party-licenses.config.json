@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "name": "Orca Bot search, role descriptions and memory",
+      "bundles": ["server", "web", "desktop", "mobile"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/stablyai/orca/tree/e87029ecaf77ca9ea7f387f885694d4570e04cc9/src/shared",
+      "noticeFile": "packages/shared/src/orca/LICENSE"
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

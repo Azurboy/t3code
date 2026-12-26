@@ -3,6 +3,7 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BotProfile } from "@t3tools/contracts/bots";
 import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
@@ -24,6 +25,13 @@ import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 export type ComposerCommandItem =
+  | {
+      readonly type: "bot";
+      readonly id: string;
+      readonly label: string;
+      readonly description: string;
+      readonly bot: BotProfile;
+    }
   | {
       readonly id: string;
       readonly type: "pull-request";
@@ -131,6 +139,8 @@ function itemIcon(item: ComposerCommandItem, m: M): AppSymbolName | null {
     case "path":
     case "model":
       return null;
+    case "bot":
+      return null;
     case "thread":
       return "text.bubble";
     case "environment":
@@ -220,7 +230,7 @@ const CommandRow = memo(function CommandRow(props: {
       <Text
         className={cn(
           "shrink-0 text-base font-t3-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
+          (props.item.type === "thread" || props.item.type === "bot") && "max-w-[45%]",
         )}
         numberOfLines={1}
       >
