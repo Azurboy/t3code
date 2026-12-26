@@ -53,6 +53,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly archived?: boolean;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -71,7 +72,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     scripts: [],
     trackedFolders: [],
     pinnedAt: null,
-    archivedAt: null,
+    archivedAt: options.archived ? "2026-06-20T00:00:00.000Z" : null,
     createdAt: "2026-06-20T00:00:00.000Z",
     updatedAt: "2026-06-20T00:00:00.000Z",
     deletedAt: null,
@@ -354,29 +355,56 @@ it.live(
     ),
 );
 
-it.live("rejects a Bot Home launch in an ordinary project before creating a thread", () =>
-  withGitRepo("launch-bot-home-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const input = launchInput({ command: "command:home:launch", message: "Hello" });
-      const error = yield* launches
-        .launch({
-          ...input,
-          initialMessage: {
-            ...input.initialMessage!,
-            context: { version: 1, records: [], botId: "review", botRevision: 1, botChat: "home" },
-          },
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(error, ThreadLaunch.ThreadLaunchError);
-      if (error._tag === "ThreadLaunchError") {
-        assert.equal(error.operation, "resolve-project");
-        assert.match(String(error.cause), /Home in Scratch/);
-      }
-      assert.isEmpty(fixture.setupCalls);
-    }).pipe(Effect.provide(fixture.layer));
-  }),
+it.live.each([
+  { state: "active", botChat: "home", error: /Home in Scratch/ },
+  { state: "deleted", botChat: "chat", error: /Project not found/ },
+  { state: "archived", botChat: "chat", error: /project is archived/ },
+] as const)(
+  "rejects an invalid Bot destination before creating a thread ($botChat, $state project)",
+  ({ state, botChat, error }) =>
+    withGitRepo("launch-bot-folders-", ({ repo }) => {
+      const bot = {
+        id: "review",
+        revision: 1,
+        name: "Review",
+        avatar: "",
+        prompt: "Read only",
+        skills: [],
+        memory: "",
+        defaultProjectId: projectId,
+      };
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        archived: state === "archived",
+        serverSettings: { botProfiles: [bot] },
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const input = launchInput({ command: "command:bot:launch", message: "Hello" });
+        const failure = yield* launches
+          .launch({
+            ...input,
+            projectId: state === "deleted" ? ProjectId.make("project:deleted") : projectId,
+            initialMessage: {
+              ...input.initialMessage!,
+              context: {
+                version: 1,
+                records: [],
+                botId: bot.id,
+                botRevision: bot.revision,
+                botChat,
+              },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(failure, ThreadLaunch.ThreadLaunchError);
+        if (failure._tag === "ThreadLaunchError") {
+          assert.equal(failure.operation, "resolve-project");
+          assert.match(String(failure.cause), error);
+        }
+        assert.isEmpty(fixture.setupCalls);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>

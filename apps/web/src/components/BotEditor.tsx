@@ -7,18 +7,20 @@ import {
   botProfilesPatch,
   botTemplates,
   removeBot,
+  resolveBotWorkspace,
   saveBot,
 } from "@t3tools/client-runtime/bots";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import { T, useGT, useLocale } from "gt-react";
-import { ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ChevronRightIcon, ChevronDownIcon, FolderIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useEnvironmentLabel } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
+import { BotWorkspacePicker, useBotWorkspaces } from "./BotWorkspacePicker";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -57,6 +59,18 @@ export function BotEditor({
   const nameInput = useRef<HTMLInputElement>(null);
   const memoryInput = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+  const workspaces = useBotWorkspaces(environmentId);
+  const { project: workspace, missing } = resolveBotWorkspace({
+    environmentId,
+    projects: workspaces.projects,
+    defaultProjectId: draft.defaultProjectId,
+  });
+  const ruleProject = workspace
+    ? { id: workspace.id, name: workspace.title }
+    : workspaces.enabled && missing
+      ? undefined
+      : project;
+  const missingFolder = workspaces.enabled && missing && !deleting;
   const error = botDraftError(profiles ?? [], deleting ? botDraft(bot) : draft, bot);
   const problem =
     profiles == null || !canEdit
@@ -73,7 +87,7 @@ export function BotEditor({
               ? gt`This bot has changed. Close and reopen it to see the latest version.`
               : null;
   const save = () => {
-    if (saving || !canEdit || !profiles) return;
+    if (saving || !canEdit || !profiles || missingFolder) return;
     if (error && !(deleting && bot && error !== "conflict")) {
       setSubmitted(true);
       if (error === "name" || error === "duplicate") nameInput.current?.focus();
@@ -170,7 +184,7 @@ export function BotEditor({
                         size="xs-pill"
                         variant="outline"
                         onClick={() => {
-                          setDraft(template);
+                          setDraft({ ...template, defaultProjectId: draft.defaultProjectId });
                           nameInput.current?.select();
                         }}
                       >
@@ -178,6 +192,63 @@ export function BotEditor({
                         {template.name}
                       </Button>
                     ))}
+                  </div>
+                ) : null}
+                {workspaces.enabled ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor={id + "-workspace"}>
+                      <T>Default working folder</T>
+                    </Label>
+                    <BotWorkspacePicker
+                      environmentId={environmentId}
+                      projects={workspaces.projects}
+                      selectedId={draft.defaultProjectId}
+                      onSelect={(selected) =>
+                        setDraft((current) => ({ ...current, defaultProjectId: selected.id }))
+                      }
+                      onClear={() =>
+                        setDraft((current) => ({ ...current, defaultProjectId: null }))
+                      }
+                    >
+                      <Button
+                        type="button"
+                        id={id + "-workspace"}
+                        variant="outline"
+                        size="multiline"
+                        className="w-full justify-start text-start"
+                        aria-invalid={missingFolder}
+                        disabled={saving}
+                      >
+                        <FolderIcon aria-hidden />
+                        <span className="min-w-0 flex-1">
+                          <bdi className="block truncate">
+                            {workspace?.title ??
+                              (missingFolder ? gt`Folder unavailable` : gt`Follow current project`)}
+                          </bdi>
+                          {workspace ? (
+                            <bdi
+                              className="block whitespace-normal break-all text-xs text-muted-foreground"
+                              dir="ltr"
+                            >
+                              {workspace.workspaceRoot}
+                            </bdi>
+                          ) : null}
+                        </span>
+                        <ChevronDownIcon aria-hidden className="text-muted-foreground" />
+                      </Button>
+                    </BotWorkspacePicker>
+                    {missingFolder ? (
+                      <p className="text-xs text-destructive" role="alert">
+                        <T>Choose another folder or follow the current project.</T>
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          Only for new chats. Home stays separate and @ uses the current thread’s
+                          folder.
+                        </T>
+                      </p>
+                    )}
                   </div>
                 ) : null}
                 <div className="space-y-1.5">
@@ -219,12 +290,12 @@ export function BotEditor({
                         <Label htmlFor={id + "-memory"}>
                           <T>Bot memory</T>
                         </Label>
-                        {project ? (
+                        {ruleProject ? (
                           <Button
                             variant="ghost-muted"
                             size="xs"
                             onClick={() => {
-                              const prefix = botMemoryPrefix(project.id);
+                              const prefix = botMemoryPrefix(ruleProject.id);
                               setDraft({
                                 ...draft,
                                 memory:
@@ -234,7 +305,7 @@ export function BotEditor({
                             }}
                           >
                             <PlusIcon aria-hidden />
-                            <span className="max-w-48 truncate">{gt`Rule for ${{ project: project.name }}`}</span>
+                            <span className="max-w-48 truncate">{gt`Rule for ${{ project: ruleProject.name }}`}</span>
                           </Button>
                         ) : null}
                       </div>
@@ -287,7 +358,7 @@ export function BotEditor({
             <Button
               type="submit"
               variant={deleting ? "destructive" : "default"}
-              disabled={saving || !canEdit || !profiles || error === "conflict"}
+              disabled={saving || !canEdit || !profiles || missingFolder || error === "conflict"}
             >
               {saving
                 ? gt`Saving…`

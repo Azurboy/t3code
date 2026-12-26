@@ -18,6 +18,7 @@ import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { ProjectMutation } from "@t3tools/contracts/project";
 import {
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_V2_WS_METHODS,
@@ -629,6 +630,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly botChats?: boolean;
+    readonly botWorkspaces?: boolean;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
@@ -643,6 +645,7 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     ...(options?.botChats ? { botChats: true } : {}),
+    ...(options?.botWorkspaces ? { botWorkspaces: true } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
   dispatched = [];
@@ -717,6 +720,19 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
+}
+
+/** Mimics a newly registered folder entering the live shell alongside its RPC reply. */
+export function createFakeProject(input: Extract<ProjectMutation, { type: "project.create" }>) {
+  const created = {
+    ...project,
+    id: input.projectId,
+    title: input.title,
+    workspaceRoot: input.workspaceRoot,
+  };
+  projects = [...projects, created];
+  publishSnapshots();
+  return Effect.succeed({ ...created, deletedAt: null });
 }
 
 /** Answers one RPC method with `handler` until disposed. */

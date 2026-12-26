@@ -107,7 +107,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
-import { BotChatBar, BotItems } from "./chat/BotChat";
+import { BotChatBar, BotDraftWorkspace, BotItems } from "./chat/BotChat";
 import { useBotBanner } from "./chat/botSelection";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -4516,6 +4516,15 @@ export default function ChatView(props: ChatViewProps) {
                               </>
                             ) : null}
                           </h1>
+                        ) : draftId &&
+                          draftThread?.botChat?.kind === "chat" &&
+                          serverConfig?.botWorkspaces === true ? (
+                          <BotDraftWorkspace
+                            draftId={draftId}
+                            bot={draftThread.botChat}
+                            profile={botProfile}
+                            project={activeProject ?? null}
+                          />
                         ) : (
                           <DraftHeroHeadline
                             draftId={draftId}

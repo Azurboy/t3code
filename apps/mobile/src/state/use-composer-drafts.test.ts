@@ -1482,6 +1482,22 @@ describe("mobile composer drafts", () => {
     expect(appAtomRegistry.get(home)).toBeNull();
   });
 
+  it("keeps a Bot on another project of the same host but drops it across hosts", () => {
+    const environmentId = EnvironmentId.make("local");
+    const ref = { environmentId, projectId: ProjectId.make("saved") };
+    const target = { environmentId, projectId: ProjectId.make("override") };
+    const selection = { botId: "reviewer", botRevision: 2, botChat: "chat" } as const;
+    const key = createNewTaskDraft(ref);
+    updateComposerDraftSettings(key, { botSelection: selection });
+    retargetNewTaskDraft(key, target);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({
+      project: target,
+      botSelection: selection,
+    });
+    retargetNewTaskDraft(key, { ...target, environmentId: EnvironmentId.make("remote") });
+    expect(getComposerDraftSnapshot(key).botSelection).toBeUndefined();
+  });
+
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),

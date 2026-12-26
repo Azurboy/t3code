@@ -1093,7 +1093,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    if (!activeProject) {
+    if (!activeProject || (botChat && activeProject.archivedAt != null)) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",

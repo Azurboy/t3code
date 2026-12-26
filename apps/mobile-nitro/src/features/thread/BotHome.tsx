@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
+import { availableBotWorkspaces, resolveBotWorkspace } from "@t3tools/client-runtime/bots";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -21,6 +22,7 @@ import { environmentProjects, environmentThreadShells } from "../../state/thread
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { BotFolderPicker } from "./BotFolderPicker.tsx";
 
 export function BotHome(props: {
   readonly environmentId: EnvironmentId;
@@ -42,7 +44,19 @@ export function BotHome(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom).filter(
     (project) => project.environmentId === environmentId,
   );
-  const project = projects.find((entry) => entry.id === projectId);
+  const hasWorkspaces = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.botWorkspaces === true,
+  );
+  const [override, setOverride] = useState<ProjectId | null>(null);
+  const { project, missing } = resolveBotWorkspace({
+    environmentId,
+    projects: hasWorkspaces
+      ? availableBotWorkspaces(projects, environmentId, scratchRoot)
+      : projects,
+    currentProjectId: projectId,
+    defaultProjectId: hasWorkspaces ? (override ?? bot.defaultProjectId) : null,
+  });
   const projectName = (id: ProjectId) => {
     const entry = projects.find((candidate) => candidate.id === id);
     return entry && !isScratchProject(entry, scratchRoot) ? entry.title : m(msg("No project"));
@@ -116,10 +130,17 @@ export function BotHome(props: {
           compact
           icon="chevron.left"
           tone="text"
+          disabled={opening}
           onPress={props.onBack}
         />
         {props.onEdit ? (
-          <Button label={m(msg("Edit"))} compact tone="text" onPress={props.onEdit} />
+          <Button
+            label={m(msg("Edit"))}
+            compact
+            tone="text"
+            disabled={opening}
+            onPress={props.onEdit}
+          />
         ) : null}
       </View>
       <View layout={{ alignItems: "center", gap: 4 }}>
@@ -145,6 +166,17 @@ export function BotHome(props: {
         <Text fontSize={14} color={theme.danger}>
           {m(msg("Could not start without a project"))}
         </Text>
+      ) : null}
+      {hasWorkspaces ? (
+        <BotFolderPicker
+          mode="once"
+          environmentId={environmentId}
+          value={project?.id ?? null}
+          missing={missing}
+          disabled={opening}
+          onBusy={setOpening}
+          onChoose={setOverride}
+        />
       ) : null}
       {project ? (
         <Button

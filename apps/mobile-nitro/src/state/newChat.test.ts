@@ -107,6 +107,7 @@ import {
   beginNewBotChat,
   botHomeDraftAtom,
   beginNewChatFromPullRequest,
+  leaveNewChatProject,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -228,6 +229,57 @@ it("starts a Bot chat on its host without reusing the current checkout or draft"
   expect(appAtomRegistry.get(home)).toBeNull();
   drafts.clearComposerDraft(key);
   drafts.clearComposerDraft(previousKey);
+});
+
+it("pins a Bot's chosen project before the first render and queues it on that host", async () => {
+  const ref = { environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("project") };
+  const bot = { botId: "reviewer", botRevision: 4, botChat: "chat" } as const;
+  beginNewBotChat(ref, bot);
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const key = `${draft.environmentId}:${draft.threadId}`;
+  expect(drafts.readComposerDraft(key)).toMatchObject({ newChat: ref, botSelection: bot });
+  expect(
+    appAtomRegistry.get(botHomeDraftAtom({ environmentId: ref.environmentId, botId: bot.botId })),
+  ).toBeNull();
+  const result = await startNewChat({
+    draft,
+    text: "Review this project",
+    attachments: [],
+    currentBranch: "main",
+    isGitRepo: false,
+    tracksGitRepositories: false,
+    botSelection: bot,
+  });
+  expect(result.failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    ...ref,
+    botSelection: bot,
+    projectCwd: "/repo",
+  });
+  resetNewChat(draft);
+  drafts.clearComposerDraft(key);
+});
+
+it("keeps a Bot on its removed clone until the user explicitly chooses a replacement", () => {
+  const environmentId = EnvironmentId.make("env");
+  const projectId = ProjectId.make("failed-clone");
+  const bot = { botId: "reviewer", botRevision: 4, botChat: "chat" } as const;
+  beginNewBotChat({ environmentId, projectId }, bot);
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const key = `${environmentId}:${draft.threadId}`;
+  leaveNewChatProject(environmentId, projectId);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(draft);
+  expect(drafts.readComposerDraft(key)).toMatchObject({ newChat: draft, botSelection: bot });
+  const replacement = ProjectId.make("replacement");
+  selectNewChatProject(environmentId, replacement);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.projectId).toBe(replacement);
+  resetNewChat(draft);
+  drafts.clearComposerDraft(key);
+});
+
+it("still clears a removed clone for a regular draft", () => {
+  leaveNewChatProject(EnvironmentId.make("env"), ProjectId.make("project"));
+  expect(appAtomRegistry.get(newChatDraftAtom)?.projectId).toBeNull();
 });
 
 it("skips a stale Home draft already handed off to the outbox or a thread", () => {

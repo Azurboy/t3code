@@ -129,8 +129,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const base = [{ botId: "review", botRevision: 1 }];
       const create = { botProfiles: [bot], botProfilesBase: [] };
       yield* service.updateSettings(create);
+      const configured = { ...bot, defaultProjectId: ProjectId.make("project:papers") };
+      const unversioned = yield* Effect.flip(
+        service.updateSettings({ botProfiles: [configured], botProfilesBase: base }),
+      );
+      assert.equal(unversioned.operation, "bot-profiles-changed");
       const update = {
-        botProfiles: [{ ...bot, revision: 2, prompt: "Look for counterexamples" }],
+        botProfiles: [{ ...configured, revision: 2 }],
         botProfilesBase: base,
       };
       yield* service.updateSettings(update);
@@ -142,8 +147,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual((yield* decodeServerSettingsJson(saved)).botProfiles, update.botProfiles);
       assert.notInclude(saved, "botProfilesBase");
       yield* service.updateSettings({
-        botProfiles: [],
+        botProfiles: [{ ...bot, revision: 3 }],
         botProfilesBase: [{ botId: "review", botRevision: 2 }],
+      });
+      const cleared = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.deepEqual(cleared.botProfiles, [{ ...bot, revision: 3 }]);
+      yield* service.updateSettings({
+        botProfiles: [],
+        botProfilesBase: [{ botId: "review", botRevision: 3 }],
       });
       yield* Effect.flip(service.updateSettings(update));
       assert.deepEqual((yield* service.getSettings).botProfiles, []);

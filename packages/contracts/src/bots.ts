@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const BOT_LIMITS = {
   profiles: 64,
@@ -41,6 +41,8 @@ export const OptionalBotFields = {
 export const BotProfile = Schema.Struct({
   id: BotId,
   revision: BotRevision,
+  /** A host-local starting point for new project chats. Existing threads keep their workspace. */
+  defaultProjectId: Schema.optionalKey(ProjectId),
   name: TrimmedNonEmptyString.check(
     Schema.isMaxLength(BOT_LIMITS.name),
     Schema.isPattern(/^[^\r\n]+$/),

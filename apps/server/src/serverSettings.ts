@@ -472,6 +472,7 @@ function checkBotProfiles(
       return (
         bot.revision === before.revision + 1 ||
         (bot.revision === before.revision &&
+          bot.defaultProjectId === before.defaultProjectId &&
           bot.name === before.name &&
           bot.avatar === before.avatar &&
           bot.prompt === before.prompt &&

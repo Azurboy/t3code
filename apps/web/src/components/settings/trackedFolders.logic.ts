@@ -1,6 +1,7 @@
 import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import {
   hasTrailingPathSeparator,
+  isUnrepresentablePickedProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -12,16 +13,30 @@ export function trackedFolderDisplayPath(path: string, workspaceRoot: string): s
   return relative === null || relative === "." ? path : relative;
 }
 
-/**
- * The folder a typed path adds. A listing resolves `~/` and names the directory exactly; without
- * one, only an absolute path is safe to send.
- */
-export function resolveTrackedFolderInput(input: {
+interface TrackedFolderInput {
   readonly query: string;
   readonly listedDirectoryPath: string | null;
   readonly exactEntryPath: string | null;
   readonly platform: string;
-}): ProjectTrackedFolder | null {
+}
+
+// Check the physical name before a listing arrives as well as after it resolves a home path.
+export function hasUnrepresentableFolderName(input: TrackedFolderInput): boolean {
+  const listedPath =
+    input.exactEntryPath ??
+    (hasTrailingPathSeparator(input.query) ? input.listedDirectoryPath : null);
+  return (
+    isUnrepresentablePickedProjectPath(input.query.trimStart(), input.platform) ||
+    (listedPath !== null && isUnrepresentablePickedProjectPath(listedPath, input.platform))
+  );
+}
+
+/**
+ * The folder a typed path adds. A listing resolves `~/` and names the directory exactly; without
+ * one, only an absolute path is safe to send.
+ */
+export function resolveTrackedFolderInput(input: TrackedFolderInput): ProjectTrackedFolder | null {
+  if (hasUnrepresentableFolderName(input)) return null;
   const query = input.query.trim();
   if (query.length === 0) return null;
   const rawPath =

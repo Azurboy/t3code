@@ -919,6 +919,38 @@ describe("sparse ServerSettings wire encoding", () => {
     },
   };
 
+  it("keeps a Bot's default project and folder capability across compact sync with older profiles", () => {
+    const role = {
+      id: "review",
+      revision: 1,
+      name: "Review",
+      prompt: "",
+      avatar: "",
+      memory: "",
+      skills: [],
+    };
+    const profiles = [
+      role,
+      { ...role, id: "dev", name: "Dev", defaultProjectId: ProjectId.make("work") },
+    ];
+    const result = decodeServerConfigStreamEvent({
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        ...baseCompactConfig,
+        botChats: true,
+        botWorkspaces: true,
+        sparseSettings: { botProfiles: profiles },
+      },
+    });
+    expect(result.type).toBe("compactSnapshot");
+    if (result.type === "compactSnapshot") {
+      const expanded = expandCompactServerConfig(result.config);
+      expect(expanded.botWorkspaces).toBe(true);
+      expect(expanded.settings.botProfiles).toEqual(profiles);
+    }
+  });
+
   it("rejects compactSnapshot payloads that omit both settings and sparseSettings", () => {
     expect(() =>
       decodeServerConfigStreamEvent({

@@ -1,5 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -79,6 +86,61 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.shell(fork, (shell) => assert.deepEqual(shell.bot, { id: bot.id, kind: "chat" })),
       );
     },
+  );
+
+  it.effect(
+    "keeps a Bot chat and its one-off delegation in the chosen folder despite a different default",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("bot-selected-project");
+        const chat = Thread.ref("selected");
+        const parentRun = derive.run({ threadId: chat, ordinal: 2 });
+        const child = derive.delegatedTaskThread({ commandId: CommandId.make(`bot:${parentRun}`) });
+        const defaultProjectId = ProjectId.make("project:default");
+        const selected = ProjectId.make("project:chosen");
+        const scoped = {
+          ...bot,
+          defaultProjectId,
+          memory: `Rule(${defaultProjectId}): DEFAULT_ONLY\nRule(${selected}): CHOSEN_ONLY`,
+        };
+        const second = { ...scoped, id: "second", name: "Second", prompt: "SECOND_OPINION" };
+        const story = Story.make({ name: "chosen", settings: { botProfiles: [scoped, second] } });
+        yield* story(
+          Story.when(
+            Thread.create(chat, {
+              worktreePath: cwd,
+              initialMessage: {
+                messageId: MessageId.make("open-selected"),
+                text: "Check this folder.",
+                context: { ...context, botChat: "chat" },
+                attachments: [],
+              },
+            }),
+          ),
+          Story.call(Provider.startTurn, {
+            threadId: chat,
+            cwd,
+            text: /^(?![\s\S]*DEFAULT_ONLY)[\s\S]*CHOSEN_ONLY[\s\S]*Check this folder/,
+          }),
+          Story.succeed(Provider.startTurn),
+          Story.emit(Provider.turnRunning(chat)),
+          Story.emit(Provider.turnCompleted(chat)),
+          Story.when(
+            Thread.send(chat, "Fresh review.", { context: { ...context, botId: second.id } }),
+          ),
+          Story.call(Provider.startTurn, {
+            threadId: child,
+            cwd,
+            text: /^(?![\s\S]*DEFAULT_ONLY)[\s\S]*SECOND_OPINION[\s\S]*CHOSEN_ONLY[\s\S]*Fresh review/,
+          }),
+          Story.succeed(Provider.startTurn),
+          Story.emit(Provider.turnRunning(child)),
+          Story.shell(child, (shell) => assert.equal(shell.projectId, selected)),
+          Story.emit(Provider.turnCompleted(child)),
+          Story.turnStarts(chat, /CHOSEN_ONLY/),
+          Story.emit(Provider.turnCompleted(chat)),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refreshes the Bot on a queued follow-up and fails closed after removal", () => {

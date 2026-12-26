@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveBotWorkspace } from "@t3tools/client-runtime/bots";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -28,6 +29,7 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
 import { BotEditor } from "../BotEditor";
 import { selectBot } from "../chat/botSelection";
 import { Button } from "../ui/button";
@@ -62,6 +64,7 @@ export function SidebarBots({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.botChats === true,
   );
+  const workspaces = useBotWorkspaces(environmentId);
   const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftBot = typeof target === "string" ? drafts[target]?.botChat : undefined;
   const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -101,12 +104,16 @@ export function SidebarBots({
     onChoose();
     composer?.current?.focusAtEnd();
   };
-  const start = (bot: BotProfile, kind: BotChatDraft["kind"] | "once") => {
+  const start = (
+    bot: BotProfile,
+    kind: BotChatDraft["kind"] | "once",
+    destination?: ScopedProjectRef,
+  ) => {
     if (opening) return;
     setOpening(true);
     const openChat = async () => {
       // A Home must never implicitly grant its bot the project that happens to be open.
-      let ref: ScopedProjectRef | null = kind === "home" ? null : project;
+      let ref: ScopedProjectRef | null = kind === "home" ? null : (destination ?? project);
       if (!ref && hasScratch) {
         const scratch = await openScratchProject(environmentId);
         if (!scratch) return;
@@ -189,9 +196,34 @@ export function SidebarBots({
               }
             };
             const visible = showAll === bot.id ? chats : chats.slice(0, 5);
-            const startLabel = project
-              ? gt`Start a chat with ${{ name: bot.name }} in ${{ project: project.name }}`
-              : gt`Start a chat with ${{ name: bot.name }}`;
+            const { project: folder, missing } = resolveBotWorkspace({
+              environmentId,
+              projects: workspaces.projects,
+              defaultProjectId: workspaces.enabled ? bot.defaultProjectId : null,
+              currentProjectId: project?.projectId,
+            });
+            const chooseFolder = workspaces.enabled && !folder;
+            const destination = folder ? scopeProjectRef(environmentId, folder.id) : undefined;
+            const label = folder?.title ?? project?.name;
+            const startLabel = missing
+              ? gt`Folder unavailable. Choose another folder for ${{ name: bot.name }}.`
+              : chooseFolder || !label
+                ? gt`Start a chat with ${{ name: bot.name }}`
+                : gt`Start a chat with ${{ name: bot.name }} in ${{ project: label }}`;
+            const startButton = (
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                title={startLabel}
+                aria-label={startLabel}
+                disabled={opening}
+                {...(chooseFolder
+                  ? {}
+                  : { onClick: () => start(bot, supportsChats ? "chat" : "once", destination) })}
+              >
+                <SquarePenIcon aria-hidden />
+              </Button>
+            );
             return (
               <div key={bot.id}>
                 <div
@@ -249,17 +281,22 @@ export function SidebarBots({
                         <AtSignIcon aria-hidden />
                       </Button>
                     ) : null}
-                    {canStart && (supportsChats || target) ? (
-                      <Button
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        title={startLabel}
-                        aria-label={startLabel}
-                        disabled={opening}
-                        onClick={() => void start(bot, supportsChats ? "chat" : "once")}
-                      >
-                        <SquarePenIcon aria-hidden />
-                      </Button>
+                    {workspaces.enabled && canAsk ? (
+                      chooseFolder ? (
+                        <BotWorkspacePicker
+                          environmentId={environmentId}
+                          projects={workspaces.projects}
+                          onSelect={(selected) =>
+                            start(bot, "chat", scopeProjectRef(environmentId, selected.id))
+                          }
+                        >
+                          {startButton}
+                        </BotWorkspacePicker>
+                      ) : (
+                        startButton
+                      )
+                    ) : canStart && (supportsChats || target) ? (
+                      startButton
                     ) : null}
                     {canEdit ? (
                       <Button

@@ -1,11 +1,98 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
 import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/orca/botSearch";
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
+import { isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
+
+import type { EnvironmentProject } from "./state/models.ts";
+import { findProjectByPath, isScratchProject } from "./state/projects.ts";
 
 export { BOT_LIMITS };
 export const DEFAULT_BOT_AVATAR = "🤖";
 
+export function availableBotWorkspaces(
+  projects: readonly EnvironmentProject[],
+  environmentId: EnvironmentId,
+  scratchRoot: string | null | undefined,
+) {
+  return projects
+    .filter(
+      (project) =>
+        project.environmentId === environmentId &&
+        project.archivedAt == null &&
+        !isScratchProject(project, scratchRoot),
+    )
+    .sort(
+      (left, right) =>
+        left.title.localeCompare(right.title) ||
+        left.workspaceRoot.localeCompare(right.workspaceRoot),
+    );
+}
+
+/** Search display names and paths together. Folding is for search only, never for directory identity. */
+export function matchBotWorkspaces(projects: readonly EnvironmentProject[], query: string) {
+  const parsed = parseBotSearchQuery(query);
+  if (!parsed) return projects;
+  return projects.filter((project) =>
+    matchIndexed(indexText(project.title + "\n" + project.workspaceRoot), parsed),
+  );
+}
+
+/** Resolve the destination *before* creating a new project chat. The draft then owns its project.
+ * A removed default must never turn the currently open repository into an implicit fallback. */
+export function resolveBotWorkspace<
+  Project extends {
+    readonly id: ProjectId;
+    readonly environmentId: EnvironmentId;
+    readonly archivedAt?: string | null | undefined;
+    readonly isScratch?: boolean | undefined;
+  },
+>(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projects: readonly Project[];
+  readonly defaultProjectId?: ProjectId | null | undefined;
+  readonly currentProjectId?: ProjectId | null | undefined;
+}) {
+  const id = input.defaultProjectId ?? input.currentProjectId;
+  const project =
+    input.projects.find(
+      (entry) =>
+        entry.environmentId === input.environmentId &&
+        entry.id === id &&
+        entry.archivedAt == null &&
+        (input.defaultProjectId == null || !entry.isScratch),
+    ) ?? null;
+  return { project, missing: project === null && input.defaultProjectId != null };
+}
+
+/** A path is only used to find or register a project on the chosen computer. */
+export function resolveBotFolderPath(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projects: readonly EnvironmentProject[];
+  readonly path: string;
+  readonly scratchRoot?: string | null | undefined;
+}) {
+  const workspaceRoot = normalizeProjectPathForDispatch(input.path);
+  // A pasted path must never resolve to a sibling if the final folder name ends in a space.
+  if (
+    input.path !== input.path.trimEnd() ||
+    workspaceRoot !== workspaceRoot.trimEnd() ||
+    !isHostPath(workspaceRoot) ||
+    isScratchProject({ workspaceRoot }, input.scratchRoot)
+  ) {
+    return { kind: "unavailable" } as const;
+  }
+  const project = findProjectByPath(
+    input.projects.filter((entry) => entry.environmentId === input.environmentId),
+    workspaceRoot,
+  );
+  if (!project) return { kind: "add", workspaceRoot } as const;
+  if (project.archivedAt || project.isScratch) return { kind: "unavailable" } as const;
+  return { kind: "existing", projectId: project.id } as const;
+}
+
 export interface BotDraft {
+  defaultProjectId: ProjectId | null;
   name: string;
   avatar: string;
   prompt: string;
@@ -15,6 +102,7 @@ export interface BotDraft {
 
 export function botDraft(bot?: BotProfile): BotDraft {
   return {
+    defaultProjectId: bot?.defaultProjectId ?? null,
     name: bot?.name ?? "",
     avatar: bot?.avatar ?? DEFAULT_BOT_AVATAR,
     prompt: bot?.prompt ?? "",
@@ -117,6 +205,7 @@ export function saveBot(
   const bot: BotProfile = {
     id: existing?.id ?? createId(),
     revision: (existing?.revision ?? 0) + 1,
+    ...(draft.defaultProjectId == null ? {} : { defaultProjectId: draft.defaultProjectId }),
     name: draft.name.trim(),
     avatar: draft.avatar.trim() || DEFAULT_BOT_AVATAR,
     prompt: draft.prompt.trim(),

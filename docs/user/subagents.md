@@ -20,11 +20,22 @@ A Bot is a reusable role on one computer. Use **Bots → +** in the sidebar, or 
 
 ### Choose a conversation
 
-- **Home chat** opens the same conversation each time you select the Bot in the sidebar. On mobile, open **Bots**, choose the Bot and tap **Home chat**. Home normally uses a scratch workspace. Use a project chat for work that needs a particular repository.
-- **New chat** starts an independent conversation with that Bot in the current project. The Bot keeps its saved instructions and reads notes for this project. Each chat has its own conversation history.
+- **Home chat** opens the same conversation each time you select the Bot in the sidebar. On mobile, open **Bots**, choose the Bot and tap **Home chat**. Home uses a separate scratch workspace. Use a project chat for work that needs a particular repository.
+- **New chat** starts an independent conversation in a project you choose. It uses the Bot’s saved instructions and the notes for the selected project. Each chat keeps its own history.
 - **@** sends one task from an existing thread. Type `@`, pick a Bot and check the recipient above the composer. Remove it there to send a regular message. A name in pasted text alone does not dispatch anything.
 
 The first message creates a Home or project chat. Future turns in that chat use the current profile. You can ask another Bot for one task with `@` and then continue with the original Bot. Deleting a profile leaves the conversation readable. A server with only the original Bot feature supports single tasks until you update it.
+
+### Choose a working folder
+
+Open **Edit bot → Default working folder** to choose an existing project on the Bot’s computer. Select **Add folder** to register an existing directory as a T3 project. On mobile, paste the path on the connected computer. Adding a project takes effect immediately, even if you cancel the Bot edit.
+
+Save the Bot and use **New chat** to start in that project. To work somewhere else just once, choose another folder when starting the chat. Check the path and checkout before sending. T3 can create a separate Git worktree if that option is selected.
+
+- **Follow current project** clears the saved default. If you start from Home with no project selected, choose a folder for the new chat.
+- Changing the default leaves existing conversations where they are. Home keeps its own workspace, and `@` uses the calling thread’s workspace.
+- If the saved project is removed or archived, choose another folder or restore the project. T3 will not silently use a different folder.
+- A working folder sets the starting location. File access still follows the [permission mode](./permission-modes.md).
 
 ### Delegate one task
 

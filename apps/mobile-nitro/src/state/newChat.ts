@@ -46,6 +46,7 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
+  readComposerDraft,
   setComposerBot,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -103,10 +104,14 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
-/** Clears a removed project from the draft, unless the draft has since moved to another one. */
+/** Clear a removed project unless the draft moved on or requires an explicit replacement. */
 export function leaveNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft?.environmentId !== environmentId || draft.projectId !== projectId) return;
+  // Clearing the ID lets the composer pick the most recent project after a failed clone.
+  // Keep a Bot chat pinned to its missing folder until the user chooses another one.
+  const saved = readComposerDraft(`${environmentId}:${draft.threadId}`);
+  if (saved.botSelection?.botChat === "chat" && saved.newChat?.projectId === projectId) return;
   updateNewChat({ projectId: null, baseBranch: null, repositories: null });
 }
 
@@ -299,7 +304,8 @@ export function beginNewBotChat(
   botSelection: Required<BotSelection>,
 ): void {
   const draft = { ...freshDraft(), ...projectRef };
-  if (botSelection.botChat === "home") setNewChatTarget(draft, { attachments: [] });
+  // Pin the chosen project before the first render, even if it disappears during navigation.
+  setNewChatTarget(draft, { attachments: [] });
   setComposerBot(`${draft.environmentId}:${draft.threadId}`, botSelection);
   appAtomRegistry.set(newChatDraftAtom, draft);
 }

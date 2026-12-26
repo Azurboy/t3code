@@ -1,11 +1,19 @@
+import { resolveBotWorkspace } from "@t3tools/client-runtime/bots";
 import { botChats } from "@t3tools/client-runtime/bot-chats";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile, ThreadBot } from "@t3tools/contracts/bots";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
+  ChevronDownIcon,
+  FolderIcon,
+  SquarePenIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -15,6 +23,12 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { type BotChatDraft, type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { useEnvironmentScope } from "~/state/session";
+import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
+import { toastManager } from "../ui/toast";
 import { cn } from "~/lib/utils";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -26,6 +40,151 @@ interface BotChatProps {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   bot: ThreadBot;
+}
+
+function useStartBotChat(environmentId: EnvironmentId, botId: string) {
+  const gt = useGT();
+  const newThread = useNewThreadHandler();
+  return (project: EnvironmentProject) => {
+    if (project.environmentId !== environmentId) return;
+    const failure = () =>
+      toastManager.add({ type: "error", title: gt`Could not open this bot chat.` });
+    void newThread(scopeProjectRef(environmentId, project.id), {
+      botChat: { environmentId, id: botId, kind: "chat" },
+    }).then((created) => {
+      if (!created) failure();
+    }, failure);
+  };
+}
+
+function HomeNewChat({
+  environmentId,
+  profile,
+}: {
+  environmentId: EnvironmentId;
+  profile: BotProfile;
+}) {
+  const gt = useGT();
+  const workspaces = useBotWorkspaces(environmentId);
+  const canStart = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const start = useStartBotChat(environmentId, profile.id);
+  if (!workspaces.enabled || !canStart) return null;
+  const { project, missing } = resolveBotWorkspace({
+    environmentId,
+    projects: workspaces.projects,
+    defaultProjectId: profile.defaultProjectId,
+  });
+  return (
+    <div className="flex min-w-0 items-center">
+      {project ? (
+        <Button
+          type="button"
+          variant="ghost-muted"
+          size="compact"
+          className="min-w-0"
+          title={project.workspaceRoot}
+          aria-label={gt`Start a chat with ${{ name: profile.name }} in ${{ project: project.title }}`}
+          onClick={() => start(project)}
+        >
+          <SquarePenIcon aria-hidden />
+          <span className="max-w-44 truncate">
+            <T>New chat</T> · <bdi>{project.title}</bdi>
+          </span>
+        </Button>
+      ) : null}
+      <BotWorkspacePicker
+        environmentId={environmentId}
+        projects={workspaces.projects}
+        selectedId={project?.id}
+        onSelect={start}
+      >
+        <Button
+          type="button"
+          variant="ghost-muted"
+          size={project ? "icon-xs" : "compact"}
+          aria-label={gt`Choose a working folder for a new chat`}
+          title={gt`Choose a working folder for a new chat`}
+        >
+          {project ? null : (
+            <>
+              <FolderIcon aria-hidden />
+              <span className="truncate">{missing ? gt`Folder unavailable` : gt`New chat`}</span>
+            </>
+          )}
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </BotWorkspacePicker>
+    </div>
+  );
+}
+
+export function BotDraftWorkspace({
+  draftId,
+  bot,
+  profile,
+  project,
+}: {
+  draftId: DraftId;
+  bot: BotChatDraft;
+  profile: BotProfile | undefined;
+  project: EnvironmentProject | null;
+}) {
+  const gt = useGT();
+  const workspaces = useBotWorkspaces(bot.environmentId);
+  const start = useStartBotChat(bot.environmentId, bot.id);
+  const current = workspaces.projects.find((entry) => entry.id === project?.id);
+  const choose = (next: EnvironmentProject) => {
+    const session = useComposerDraftStore.getState().getDraftSession(draftId);
+    if (
+      !session ||
+      session.promotedTo ||
+      session.botChat?.id !== bot.id ||
+      session.botChat.kind !== "chat" ||
+      session.environmentId !== next.environmentId ||
+      session.projectId === next.id
+    )
+      return;
+    if (!moveDraftToProject(draftId, next)) start(next);
+  };
+  return (
+    <div className="flex min-w-0 flex-col items-center gap-2">
+      <h1 className="max-w-full truncate text-center text-2xl font-normal tracking-tight sm:text-3xl">
+        {profile ? (
+          <>
+            <span aria-hidden>{profile.avatar}</span> <bdi>{profile.name}</bdi>
+          </>
+        ) : (
+          gt`Bot unavailable`
+        )}
+      </h1>
+      <BotWorkspacePicker
+        environmentId={bot.environmentId}
+        projects={workspaces.projects}
+        selectedId={current?.id}
+        onSelect={choose}
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm-pill"
+          className="max-w-full"
+          aria-label={gt`Change working folder for this chat`}
+        >
+          <FolderIcon aria-hidden />
+          <bdi className="min-w-0 truncate">{current?.title ?? gt`Choose a folder`}</bdi>
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </BotWorkspacePicker>
+      {current ? (
+        <bdi
+          dir="ltr"
+          className="line-clamp-2 max-w-full break-all text-center text-xs text-muted-foreground"
+        >
+          {current.workspaceRoot}
+        </bdi>
+      ) : null}
+    </div>
+  );
 }
 
 export function BotChatBar({
@@ -60,6 +219,9 @@ export function BotChatBar({
         {chat.bot.kind === "home" ? gt`Home chat` : chat.bot.kind === "task" ? gt`Task` : gt`Chat`}
       </span>
       <span className="flex-1" />
+      {chat.bot.kind === "home" && profile ? (
+        <HomeNewChat environmentId={chat.environmentId} profile={profile} />
+      ) : null}
       <Button
         size="compact"
         variant="ghost-muted"

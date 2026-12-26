@@ -1651,6 +1651,18 @@ const make = Effect.gen(function* () {
       }
 
       const launchReceipt = yield* readReceipt(input, input.commandId);
+      // A draft can outlive its chosen project while a device is offline. A retry of
+      // an accepted launch still owns the original thread after the project is archived.
+      if (
+        input.initialMessage?.context?.botChat === "chat" &&
+        project.archivedAt != null &&
+        Option.isNone(launchReceipt)
+      ) {
+        return yield* mapError(
+          input,
+          "resolve-project",
+        )("This project is archived. Restore it or choose another folder for this Bot chat.");
+      }
       yield* threads.assertProviderInstanceEnabled({
         projectId: input.projectId,
         commandId: input.commandId,
