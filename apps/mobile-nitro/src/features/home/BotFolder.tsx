@@ -18,6 +18,9 @@ import {
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { GroupedRow } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { openComposerBotsSheet } from "../thread/ComposerBotsSheet.tsx";
 import { BotFolderPicker } from "../thread/BotFolderPicker.tsx";
 import { ProjectFolderHeader, ProjectFolderMoreRow } from "./ThreadListParts.tsx";
 
@@ -26,16 +29,51 @@ interface BotTarget {
   readonly botId: string;
 }
 
+export function BotFolderHeading(props: {
+  readonly environmentId: EnvironmentId;
+  readonly hostLabel: string | undefined;
+  readonly canCreate: boolean;
+  readonly sidebarPane: boolean;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const color = props.sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const { environmentId, hostLabel } = props;
+  const suffix = hostLabel ? " · " + hostLabel : "";
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: 8,
+        paddingLeft: 20,
+        paddingRight: props.sidebarPane ? 10 : 12,
+      }}
+    >
+      <Text fontSize={13} fontWeight="medium" numberOfLines={1} color={color} layout={{ flex: 1 }}>
+        {m(msg("Bots")) + suffix}
+      </Text>
+      {props.canCreate ? (
+        <Pressable
+          accessibilityTitle={m(msg("New Bot")) + suffix}
+          layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+          onPress={() => openComposerBotsSheet({ createOnly: true, environmentId, hostLabel })}
+        >
+          <Icon name="plus" size={14} color={color} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function BotFolder(
   props: BotTarget & {
     readonly sidebarPane: boolean;
-    readonly sectionTitle: string | null;
     readonly expanded: boolean;
     readonly onToggle: () => void;
   },
 ) {
   const { environmentId, botId } = props;
-  const theme = useTheme();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const bot = config?.settings.botProfiles?.find((entry) => entry.id === botId);
   const canStart = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -45,17 +83,6 @@ export function BotFolder(
   const picking = selecting && canStart && ready;
   return (
     <View>
-      {props.sectionTitle ? (
-        <Text
-          fontSize={13}
-          fontWeight="medium"
-          numberOfLines={1}
-          color={props.sidebarPane ? theme.drawerForegroundMuted : theme.muted}
-          layout={{ marginTop: 12, marginHorizontal: 20 }}
-        >
-          {props.sectionTitle}
-        </Text>
-      ) : null}
       <ProjectFolderHeader
         scope={{
           title: bot.name,

@@ -10,6 +10,7 @@ import {
   availableBotWorkspaces,
   botDraft,
   botDraftError,
+  botFolderSections,
   botMemoryPrefix,
   botProfilesPatch,
   botProjectLabels,
@@ -27,6 +28,56 @@ const decodePatch = Schema.decodeSync(ServerSettingsPatch);
 const decodeMessage = Schema.decodeSync(OrchestrationMessageContext);
 
 const decodeProfiles = Schema.decodeSync(BotProfiles);
+
+describe("Bot folders across machines", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const host = {
+    environmentId: remote,
+    environmentLabel: "Mini",
+    connectionState: "connected",
+  } as const;
+  const enabled = { botChats: true, settings: { botProfiles: [] } };
+  const config = new Map([[remote, enabled]]);
+  const writable = (id: EnvironmentId) => id === remote;
+
+  it("offers first creation on the correct host even without any thread or project", () => {
+    const hosts = [{ ...host, environmentId: local }, host];
+    expect(botFolderSections(hosts, "all", config, writable)).toEqual([
+      { environmentId: remote, hostLabel: "Mini · remote", canCreate: true, bots: [] },
+    ]);
+    expect(botFolderSections(hosts, local, config, writable)).toEqual([]);
+    expect(botFolderSections(hosts, remote, config, writable)[0]?.hostLabel).toBe("Mini · remote");
+  });
+
+  it("hides empty sections on disconnected, unsupported and read-only hosts", () => {
+    expect(
+      botFolderSections([{ ...host, connectionState: "offline" }], "all", config, writable),
+    ).toEqual([]);
+    for (const unsupported of [
+      { ...enabled, botChats: false },
+      { ...enabled, settings: { botProfiles: null } },
+    ]) {
+      expect(botFolderSections([host], "all", new Map([[remote, unsupported]]), writable)).toEqual(
+        [],
+      );
+    }
+    expect(botFolderSections([host], "all", config, () => false)).toEqual([]);
+  });
+
+  it("keeps existing Bots visible without settings write access", () => {
+    const bots = saveBot(
+      [],
+      { ...botDraft(), name: "Design", prompt: "Review UI" },
+      undefined,
+      () => "design",
+    );
+    const existing = new Map([[remote, { ...enabled, settings: { botProfiles: bots } }]]);
+    expect(botFolderSections([host], "all", existing, () => false)).toEqual([
+      { environmentId: remote, hostLabel: undefined, canCreate: false, bots },
+    ]);
+  });
+});
 
 describe("Bot workspaces", () => {
   const environmentId = EnvironmentId.make("local");

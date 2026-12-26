@@ -23,6 +23,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { setComposerBot } from "../../state/composerDrafts.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -32,20 +33,29 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirm } from "../../ui/uikit.ts";
 import { FieldRow } from "../settings/controls.tsx";
 
-interface SheetTarget {
-  readonly session: number;
-  readonly environmentId: EnvironmentId;
-  readonly draftKey: string;
-  readonly projectId: ProjectId | undefined;
-  readonly homeId: string | undefined;
-  readonly selectedId: string | undefined;
-}
+type SheetInput = { readonly environmentId: EnvironmentId } & (
+  | {
+      readonly createOnly: true;
+      readonly hostLabel: string | undefined;
+      readonly projectId?: never;
+      readonly homeId?: never;
+      readonly selectedId?: never;
+    }
+  | {
+      readonly createOnly?: false;
+      readonly draftKey: string;
+      readonly projectId: ProjectId | undefined;
+      readonly homeId: string | undefined;
+      readonly selectedId: string | undefined;
+    }
+);
+type SheetTarget = SheetInput & { readonly session: number };
 const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
 let native: T3UIKit | undefined;
 let sessions = 0;
 
-export function openComposerBotsSheet(input: Omit<SheetTarget, "session">) {
+export function openComposerBotsSheet(input: SheetInput) {
   const target = { ...input, session: ++sessions };
   appAtomRegistry.set(sheetTargetAtom, target);
   if (!sheet) {
@@ -78,23 +88,31 @@ function SheetHost() {
 function SheetContent({ target }: { readonly target: SheetTarget }) {
   const theme = useTheme();
   const m = useMessages();
-  const profiles =
-    useAtomValue(
-      serverEnvironment.configValueAtom(target.environmentId),
-      (config) => config?.settings.botProfiles,
-    ) ?? [];
+  const configuredProfiles = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.settings.botProfiles,
+  );
+  const profiles = configuredProfiles ?? [];
   const hasChats = useAtomValue(
     serverEnvironment.configValueAtom(target.environmentId),
     (config) => config?.botChats === true,
   );
   const [homeId, setHomeId] = useState<string | null>(target.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
-  const writable = useAtomValue(
+  const connected = useAtomValue(
+    environmentPresentations.presentationAtom(target.environmentId),
+    (presentation) => presentation?.connection.phase === "connected",
+  );
+  const canWrite = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(target.environmentId),
   );
+  const writable =
+    canWrite && (!target.createOnly || (connected && hasChats && configuredProfiles != null));
   const [memoryKey, setMemoryKey] = useState(0);
   const locale = useLocale();
-  const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(null);
+  const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
+    target.createOnly ? { draft: botDraft() } : null,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
@@ -138,11 +156,16 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     { key: "memory", label: m(msg("Memory across projects")), limit: BOT_LIMITS.memory },
   ] as const;
   const inFlight = useRef(false);
-  const pick = (bot?: BotProfile) => {
+  const dismiss = () => {
     if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session) return;
-    setComposerBot(target.draftKey, bot ? { botId: bot.id, botRevision: bot.revision } : undefined);
     appAtomRegistry.set(sheetTargetAtom, null);
     native?.dismissSheet();
+  };
+  const pick = (bot?: BotProfile) => {
+    if (target.createOnly || appAtomRegistry.get(sheetTargetAtom)?.session !== target.session)
+      return;
+    setComposerBot(target.draftKey, bot ? { botId: bot.id, botRevision: bot.revision } : undefined);
+    dismiss();
   };
   const submit = async (remove: boolean) => {
     if (!editor || inFlight.current || !writable || saving) return;
@@ -181,6 +204,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       setError(m(msg("Couldn't save Bots. Try again.")));
       return;
     }
+    if (target.createOnly) return dismiss();
     const next = outcome.value;
     if (remove) {
       if (target.selectedId === editing?.id) pick();
@@ -212,6 +236,11 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           <Text fontSize={18} fontWeight="medium" color={theme.foreground}>
             {editing ? m(msg("Edit Bot")) : m(msg("New Bot"))}
           </Text>
+          {target.createOnly && target.hostLabel ? (
+            <Text fontSize={14} color={theme.muted}>
+              {target.hostLabel}
+            </Text>
+          ) : null}
           {fields.map((field) => (
             <GroupedSection key={field.key} title={field.label}>
               <FieldRow
@@ -251,7 +280,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             </Text>
           ) : null}
           <Button
-            label={hasChats ? m(msg("Save")) : m(msg("Save and use"))}
+            label={target.createOnly || hasChats ? m(msg("Save")) : m(msg("Save and use"))}
             tone="primary"
             fullWidth
             disabled={saving || problem !== null || !writable}
@@ -262,7 +291,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
             tone="text"
             fullWidth
             disabled={saving}
-            onPress={() => setEditor(null)}
+            onPress={target.createOnly ? dismiss : () => setEditor(null)}
           />
           {editing ? (
             <Button
@@ -282,8 +311,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           {...(writable ? { onEdit: () => openEditor(botDraft(homeBot), homeBot) } : {})}
           onNavigate={(navigate) => {
             if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session) return;
-            appAtomRegistry.set(sheetTargetAtom, null);
-            native?.dismissSheet();
+            dismiss();
             navigate();
           }}
         />

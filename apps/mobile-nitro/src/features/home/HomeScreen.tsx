@@ -1,3 +1,4 @@
+import { botFolderSections } from "@t3tools/client-runtime/bots";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
@@ -166,7 +167,7 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
-import { BotFolder } from "./BotFolder.tsx";
+import { BotFolder, BotFolderHeading } from "./BotFolder.tsx";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -220,6 +221,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  botFolderHeading: Parameters<typeof BotFolderHeading>[0];
   botFolder: Parameters<typeof BotFolder>[0];
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
@@ -275,6 +277,7 @@ const SHELF_PREFERENCE = {
 } as const;
 
 const chatRenderers: ListRenderers<Rows> = {
+  botFolderHeading: ({ item }) => <BotFolderHeading {...item.data} />,
   botFolder: ({ item }) => <BotFolder key={item.key} {...item.data} />,
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
@@ -374,6 +377,7 @@ function measureChatRows(
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
+    botFolderHeading: measured("botFolderHeading"),
     botFolder: measured("botFolder"),
     projectFolderMore: measured("projectFolderMore"),
     shelf: measured("shelf"),
@@ -403,10 +407,12 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
-  botFolder: (left, right) =>
-    left.data.expanded === right.data.expanded &&
-    left.data.sectionTitle === right.data.sectionTitle &&
+  botFolderHeading: (left, right) =>
+    left.data.canCreate === right.data.canCreate &&
+    left.data.hostLabel === right.data.hostLabel &&
     left.data.sidebarPane === right.data.sidebarPane,
+  botFolder: (left, right) =>
+    left.data.expanded === right.data.expanded && left.data.sidebarPane === right.data.sidebarPane,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -1488,21 +1494,19 @@ function ChatsContent() {
   const [expandedBots, setExpandedBots] = useState<ReadonlySet<string>>(() => new Set());
   const botFolders = useMemo(() => {
     if (searchOpen || searching || selectionMode || projectScope !== null) return [];
-    const entries: ListItem<Rows, "botFolder">[] = [];
-    for (const { environmentId, environmentLabel } of filterEnvironments) {
-      if (
-        (environmentFilter !== "all" && environmentFilter !== environmentId) ||
-        !connectedEnvironmentIds.has(environmentId)
-      )
-        continue;
-      const config = serverConfigs.get(environmentId);
-      if (config?.botChats !== true) continue;
-      const label = m(msg("Bots"));
-      const sectionTitle =
-        environmentFilter === "all" && filterEnvironments.length > 1
-          ? label + " · " + environmentLabel
-          : label;
-      for (const [index, bot] of (config.settings.botProfiles ?? []).entries()) {
+    const entries: ListItem<Rows>[] = [];
+    for (const { environmentId, hostLabel, canCreate, bots } of botFolderSections(
+      filterEnvironments,
+      environmentFilter,
+      serverConfigs,
+      (id) => operateScopes.get(id)?.canWriteSettings === true,
+    )) {
+      entries.push({
+        type: "botFolderHeading",
+        key: `bot-heading:${environmentId}`,
+        data: { environmentId, hostLabel, canCreate, sidebarPane: inSidebar },
+      });
+      for (const bot of bots) {
         const key = `bot-folder:${environmentId}:${bot.id}`;
         entries.push({
           type: "botFolder",
@@ -1510,7 +1514,6 @@ function ChatsContent() {
           data: {
             environmentId,
             botId: bot.id,
-            sectionTitle: index === 0 ? sectionTitle : null,
             expanded: expandedBots.has(key),
             sidebarPane: inSidebar,
             onToggle: () =>
@@ -1530,9 +1533,8 @@ function ChatsContent() {
     selectionMode,
     projectScope,
     filterEnvironments,
-    m,
     environmentFilter,
-    connectedEnvironmentIds,
+    operateScopes,
     serverConfigs,
     expandedBots,
     inSidebar,

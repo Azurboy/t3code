@@ -24,7 +24,7 @@ import {
   isEnvironmentShellPending,
   projectWorkspaceState,
 } from "@t3tools/client-runtime/state/workspace";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
@@ -41,6 +41,7 @@ import { olderSettledThreads, threadFamilies } from "./threads.ts";
 
 export interface OperateScopeState {
   readonly canOperate: boolean;
+  readonly canWriteSettings: boolean;
   readonly denied: boolean;
 }
 
@@ -52,6 +53,7 @@ export const environmentOperateScopesAtom = Atom.make((get) => {
     const canOperate = sessionHasScope(session, AuthOrchestrationOperateScope);
     scopes.set(environmentId, {
       canOperate,
+      canWriteSettings: sessionHasScope(session, AuthSettingsWriteScope),
       denied: AsyncResult.isSuccess(session) && !canOperate,
     });
   }

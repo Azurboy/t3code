@@ -3888,7 +3888,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       >
         <SidebarGroup className="flex-1" role="presentation">
           {!isSearchingThreads && !showRecentSearches
-            ? [...serverConfigs].map((environmentId) => {
+            ? connectedEnvironmentIds.map((environmentId) => {
                 const current = environmentId === botEnvironmentId;
                 return (
                   <SidebarBots

@@ -28,14 +28,18 @@ import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function ComposerBotsSheet(props: {
+type BotsSheetProps = {
   readonly environmentId: EnvironmentId;
-  readonly homeId: string | undefined;
-  readonly selectedId: string | undefined;
+  readonly homeId?: string | undefined;
+  readonly selectedId?: string | undefined;
   readonly projectId?: ProjectId | undefined;
-  readonly onPick: (bot?: BotProfile) => void;
   readonly onClose: () => void;
-}) {
+} & (
+  | { readonly createOnly: true; readonly hostLabel: string | undefined; readonly onPick?: never }
+  | { readonly createOnly?: false; readonly onPick: (bot?: BotProfile) => void }
+);
+
+export function ComposerBotsSheet(props: BotsSheetProps) {
   const m = useMessages();
   const profiles =
     useAtomValue(
@@ -56,7 +60,9 @@ export function ComposerBotsSheet(props: {
     reportFailure: false,
   });
   const locale = useLocale();
-  const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(null);
+  const [editor, setEditor] = useState<{ draft: BotDraft; existing?: BotProfile } | null>(() =>
+    props.createOnly ? { draft: botDraft() } : null,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
@@ -122,6 +128,11 @@ export function ComposerBotsSheet(props: {
       setError(m(msg("Couldn't save Bots. Try again.")));
       return;
     }
+    // Creating from a machine header must never pick a Bot in the open composer.
+    if (props.createOnly) {
+      props.onClose();
+      return;
+    }
     const next = outcome.value;
     if (remove) {
       if (props.selectedId === editing?.id) props.onPick();
@@ -155,6 +166,9 @@ export function ComposerBotsSheet(props: {
       >
         {editor ? (
           <>
+            {props.createOnly && props.hostLabel ? (
+              <Text className="text-sm text-foreground-muted">{props.hostLabel}</Text>
+            ) : null}
             {fields.map((field) => (
               <View key={field.key} className="gap-1.5">
                 <Text className="font-t3-medium text-sm text-foreground-muted">{field.label}</Text>
@@ -211,7 +225,7 @@ export function ComposerBotsSheet(props: {
               tone="text"
               fullWidth
               disabled={saving}
-              onPress={() => setEditor(null)}
+              onPress={props.createOnly ? props.onClose : () => setEditor(null)}
             />
             {editing ? (
               <Button
@@ -253,7 +267,7 @@ export function ComposerBotsSheet(props: {
                   accessibilityRole="button"
                   accessibilityState={{ selected: props.selectedId === bot.id }}
                   onPress={() => {
-                    props.onPick(bot);
+                    props.onPick?.(bot);
                     props.onClose();
                   }}
                 >

@@ -146,6 +146,8 @@ const makeServerConfig = (
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+type ConfigureHost = (id: EnvironmentId, config: ServerConfig) => ServerConfig;
+let configureHost: ConfigureHost | undefined;
 // A server only leaves threads out of the shell when it serves their families.
 const serverConfig = (): ServerConfig =>
   threads.some((thread) => thread.olderSettled)
@@ -446,13 +448,17 @@ const publishSnapshots = () => {
   }
 };
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
-const subscribeConfig = () =>
+const subscribeConfig = (id: EnvironmentId) =>
   subscribe([configSnapshot()], (queue) => {
     configSubscribers.add(queue);
     return () => {
       configSubscribers.delete(queue);
     };
-  });
+  }).pipe(
+    Stream.map((snapshot) =>
+      configureHost ? { ...snapshot, config: configureHost(id, snapshot.config) } : snapshot,
+    ),
+  );
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -552,7 +558,7 @@ const handlers: Record<string, RpcHandler> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  [WS_METHODS.subscribeServerConfig]: (_input, id) => subscribeConfig(id),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -566,15 +572,19 @@ const clientOf = (environmentId: EnvironmentId) =>
     },
   }) as unknown as WsRpcProtocolClient;
 
-const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
-  initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: subscribeConfig,
+const sessionFor = (id: EnvironmentId): EnvironmentConnectionLease["session"] => ({
+  client: clientOf(id),
+  initialConfig: Effect.sync(() => {
+    const config = serverConfig();
+    return configureHost ? configureHost(id, config) : config;
+  }),
+  subscribeServerConfig: () => subscribeConfig(id),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
   closed: Effect.never,
-};
+});
 
 /**
  * Stands in for client-runtime's ConnectionDriver: every connection opens the session above, so
@@ -584,9 +594,10 @@ const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
-  ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
+  ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> => {
+    const session = sessionFor(entry.target.environmentId);
     // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
+    return session.ready.pipe(
       Effect.as({
         prepared: {
           environmentId: entry.target.environmentId,
@@ -596,10 +607,11 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session: { ...session, client: clientOf(entry.target.environmentId) },
+        session,
         refusedRouteIds: [],
       }),
-    ),
+    );
+  },
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
@@ -631,12 +643,15 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly botChats?: boolean;
+    /** Simulate peers running different builds, including during a rolling upgrade. */
+    readonly configureHost?: ConfigureHost;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
 ): Disposable {
   threads = fixtures;
+  configureHost = options?.configureHost;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -681,6 +696,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      configureHost = undefined;
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;

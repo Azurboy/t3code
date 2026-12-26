@@ -467,7 +467,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       : 16,
   );
   const botFolders = useBotFolders({
-    environmentIds: searchEnvironmentIds,
+    environments: workspaceEnvironments,
+    selectedEnvironmentId: options.selectedEnvironmentId,
     environmentLabelsById,
     visible: !searchActive && !searching && !selectionMode && !selectedProjectScope,
     pane: "sidebar",

@@ -2225,6 +2225,49 @@ it("bot chats with the same name keep their own project when switching threads o
   launch.release();
 });
 
+it("bot creation on an empty remote host keeps the local conversation open", async () => {
+  await using _viewport = await botViewport();
+  const other = EnvironmentId.make("environment-render-other");
+  const thread = threadWithHistory("ordinary", 1);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { botProfiles: null },
+    configureHost: (id, config) =>
+      id === other
+        ? { ...config, botChats: true, settings: { ...config.settings, botProfiles: [] } }
+        : config,
+  });
+  const edits: Array<{ host: EnvironmentId; patch: ServerSettingsPatch }> = [];
+  using _settings = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }, host) => {
+      edits.push({ host, patch });
+      return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] });
+    },
+  );
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Unsent local prompt");
+  await connectOtherMachine(other);
+  const remote = page.getByRole("group", { name: "other.test", exact: true });
+  // The stock local host must not offer to save a profile it cannot use.
+  await expect.element(remote.getByRole("button", { name: "New bot" })).toBeVisible();
+  expect(page.getByRole("button", { name: "New bot" }).elements()).toHaveLength(1);
+  await remote.getByRole("button", { name: "New bot" }).click();
+  await expect.element(page.getByRole("dialog").getByText(/other\.test/)).toBeVisible();
+  await page.getByLabelText("Name", { exact: true }).fill("Designer");
+  await page.getByRole("button", { name: "Create bot" }).click();
+  await vi.waitFor(() => expect(edits).toHaveLength(1));
+  expect(edits[0]).toMatchObject({ host: other, patch: { botProfiles: [{ name: "Designer" }] } });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Unsent local prompt");
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+});
+
 it("bot edits and new chats stay on their host even with identical projects and roles on another machine", async () => {
   await using _viewport = await botViewport();
   const other = EnvironmentId.make("environment-render-other");

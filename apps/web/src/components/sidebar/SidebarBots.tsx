@@ -76,7 +76,9 @@ export function SidebarBots({
   const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   // Another host can open its own chats, never attach a one-off Bot to the active composer.
   if (!profiles || (!current && !supportsChats)) return null;
-  if (profiles.length === 0 && (!canEdit || (!current && !editing))) return null;
+  if (profiles.length === 0 && !canEdit) return null;
+  // Keep the first Bot reachable on every connected host without repeating the empty-state row.
+  const compactEmpty = profiles.length === 0 && hostLabel !== undefined;
   const hasScratch = scratchWorkspaceRootFor(environmentId) !== null;
   const canStart = canAsk && (project !== null || hasScratch);
   const botThreads = supportsChats
@@ -145,7 +147,10 @@ export function SidebarBots({
   return (
     <div ref={attachSidebarTree} role="group" aria-label={hostLabel} className="mb-1">
       <div className="flex items-center gap-1 pe-1">
-        <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <CollapsibleSectionHeader
+          expanded={compactEmpty ? undefined : expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
           <T>Bots</T>
           {hostLabel ? (
             <span className="ms-2 font-normal">
@@ -165,7 +170,7 @@ export function SidebarBots({
           </Button>
         ) : null}
       </div>
-      {expanded ? (
+      {expanded && !compactEmpty ? (
         profiles.length === 0 ? (
           <button
             type="button"

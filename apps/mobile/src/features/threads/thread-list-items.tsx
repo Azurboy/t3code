@@ -453,6 +453,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
 
 export const ThreadListSectionDivider = memo(function ThreadListSectionDivider(props: {
   readonly label: string;
+  readonly action?: ReactNode;
   readonly pane?: "screen" | "sidebar";
 }) {
   const sidebarPane = props.pane === "sidebar";
@@ -463,12 +464,14 @@ export const ThreadListSectionDivider = memo(function ThreadListSectionDivider(p
       <Text
         className={cn(
           "text-xs font-t3-medium",
+          props.action && "shrink",
           sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
         )}
       >
         {props.label}
       </Text>
       <View className={cn("h-px flex-1", sidebarPane ? "bg-drawer-border" : "bg-border")} />
+      {props.action}
     </View>
   );
 });

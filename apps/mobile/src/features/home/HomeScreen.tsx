@@ -630,7 +630,8 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
   const botFolders = useBotFolders({
-    environmentIds: searchEnvironmentIds,
+    environments: props.environments,
+    selectedEnvironmentId: props.selectedEnvironmentId,
     environmentLabelsById,
     visible: !props.searchActive && !hasSearchQuery && !selectionMode && !scopedProjectGroup,
     pane: sidebarSurface ? "sidebar" : "screen",

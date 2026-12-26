@@ -4,6 +4,7 @@ import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/or
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
 import { isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
 
+import type { WorkspaceEnvironment } from "./state/workspace.ts";
 import type { EnvironmentProject } from "./state/models.ts";
 import { findProjectByPath, isScratchProject } from "./state/projects.ts";
 
@@ -21,6 +22,42 @@ export function botSelectionForDraft(
   return profile && profile.revision > selection.botRevision
     ? { ...selection, botRevision: profile.revision }
     : selection;
+}
+
+// A host with no projects or threads can still accept its first Bot.
+export function botFolderSections(
+  environments: readonly Pick<
+    WorkspaceEnvironment,
+    "environmentId" | "environmentLabel" | "connectionState"
+  >[],
+  filter: EnvironmentId | "all",
+  configs: ReadonlyMap<
+    EnvironmentId,
+    { botChats?: boolean; settings: { botProfiles: readonly BotProfile[] | null } }
+  >,
+  canWriteSettings: (id: EnvironmentId) => boolean,
+) {
+  return environments.flatMap(({ environmentId, environmentLabel, connectionState }) => {
+    if (connectionState !== "connected" || (filter !== "all" && filter !== environmentId))
+      return [];
+    const config = configs.get(environmentId);
+    const bots = config?.settings.botProfiles;
+    if (config?.botChats !== true || !bots) return [];
+    const canCreate = canWriteSettings(environmentId);
+    if (!bots.length && !canCreate) return [];
+    const duplicate =
+      environmentLabel &&
+      environments.some(
+        (other) =>
+          other.environmentId !== environmentId && other.environmentLabel === environmentLabel,
+      );
+    const label = duplicate
+      ? `${environmentLabel} · ${environmentId}`
+      : environmentLabel || environmentId;
+    return [
+      { environmentId, hostLabel: environments.length > 1 ? label : undefined, canCreate, bots },
+    ];
+  });
 }
 
 export function availableBotWorkspaces(
