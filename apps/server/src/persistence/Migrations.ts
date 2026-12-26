@@ -530,7 +530,6 @@ const migrationEntries = [
     () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
   ],
   [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
-  [186, "BotThreadIndex", () => import("./Migrations/186_BotThreadIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -614,6 +613,11 @@ const manifestNames = new Map<number, string>(migrationManifest);
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 type MigrationRow = { readonly id: number; readonly name: string };
 
+// Early Bot builds recorded a derived index. Recognize that exact entry without
+// adding it to new databases or reserving a migration id in the next upstream release.
+const isLegacyBotIndex = ({ id, name }: MigrationRow) =>
+  BUILD_MIGRATION_HEAD === 185 && id === 186 && name === "BotThreadIndex";
+
 // A track switch is safe only when this build knows the recorded V2 history. Older
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(
@@ -621,7 +625,8 @@ export function checkMigrationHistory(
   throughId = BUILD_MIGRATION_HEAD,
 ) {
   const unknown = recorded.findLast(
-    ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
+    (row) =>
+      row.id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(row.id) && !isLegacyBotIndex(row),
   );
   if (unknown) {
     return {
@@ -665,7 +670,9 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
   }
-  const divergent = result.history.flatMap(({ id, name }) => {
+  const divergent = result.history.flatMap((row) => {
+    if (isLegacyBotIndex(row)) return [];
+    const { id, name } = row;
     const expected = manifestNames.get(id);
     return expected === name ? [] : [`${id}:${name} (this build: ${expected ?? "unknown"})`];
   });

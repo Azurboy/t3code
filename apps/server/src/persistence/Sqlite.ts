@@ -17,6 +17,7 @@ import {
   isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
+import { ensureBotThreadIndex } from "./botThreadIndex.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -133,6 +134,7 @@ const makeLayerSetup = <E, R>(
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
         }
+        yield* ensureBotThreadIndex;
         yield* sql`PRAGMA temp_store = MEMORY;`;
         // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
         // Connections cache stats; reload after deleting them.

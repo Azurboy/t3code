@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-export default Effect.gen(function* () {
+// The sidebar requires this index, but recording it as a migration would
+// prevent the upstream CLI from opening the same home.
+export const ensureBotThreadIndex = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   yield* sql`

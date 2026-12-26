@@ -112,6 +112,42 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
+  it.effect("indexes an existing upstream home without advancing its migration history", () =>
+    Effect.gen(function* () {
+      yield* migrateTo();
+      const index = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`
+          SELECT name FROM sqlite_schema WHERE type = 'index'
+          AND name = 'orchestration_v2_projection_threads_bot_idx'
+        `;
+      });
+      assert.deepStrictEqual(
+        yield* index.pipe(Effect.provide(SqlitePersistence.layerCliConfig)),
+        [],
+      );
+      const expected = [{ name: "orchestration_v2_projection_threads_bot_idx" }];
+      assert.deepStrictEqual(
+        yield* index.pipe(Effect.provide(SqlitePersistence.layerConfig)),
+        expected,
+      );
+      assert.equal(yield* latestRecordedMigrationId, 185);
+
+      // Early Bot databases already have the index and a matching history entry.
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (186, 'BotThreadIndex')`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+      assert.deepStrictEqual(
+        yield* index.pipe(Effect.provide(SqlitePersistence.layerConfig)),
+        expected,
+      );
+      assert.equal(yield* latestRecordedMigrationId, 186);
+    }).pipe(Effect.provide(layerT3Home)),
+  );
+
   it.effect("does not migrate a T3 home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = BUILD_MIGRATION_HEAD - 1;
