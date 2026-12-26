@@ -3887,30 +3887,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {!isSearchingThreads &&
-          !showRecentSearches &&
-          botEnvironmentId &&
-          !excludedEnvironmentIds.has(botEnvironmentId) ? (
-            <SidebarBots
-              key={botEnvironmentId}
-              environmentId={botEnvironmentId}
-              threads={threads}
-              onOpenThread={navigateToThread}
-              onOpenDraft={navigateToDraft}
-              hostLabel={
-                environments.length > 1 ? environmentLabelById.get(botEnvironmentId) : undefined
-              }
-              project={
-                botProject && botProjectRef ? { ...botProjectRef, name: botProject.title } : null
-              }
-              target={
-                viewed ? (newThreadContext.routeDraftId ?? newThreadContext.routeThreadRef) : null
-              }
-              onChoose={() => {
-                if (isMobile) setOpenMobile(false);
-              }}
-            />
-          ) : null}
+          {!isSearchingThreads && !showRecentSearches
+            ? [...serverConfigs].map((environmentId) => {
+                const current = environmentId === botEnvironmentId;
+                return (
+                  <SidebarBots
+                    key={environmentId}
+                    environmentId={environmentId}
+                    threads={threads}
+                    onOpenThread={navigateToThread}
+                    onOpenDraft={navigateToDraft}
+                    current={current}
+                    project={
+                      current && botProject && botProjectRef
+                        ? { ...botProjectRef, name: botProject.title }
+                        : null
+                    }
+                    target={
+                      current && viewed
+                        ? (newThreadContext.routeDraftId ?? newThreadContext.routeThreadRef)
+                        : null
+                    }
+                    onChoose={() => {
+                      if (isMobile) setOpenMobile(false);
+                    }}
+                  />
+                );
+              })
+            : null}
           {showRecentSearches ? (
             <>
               <SidebarRecentSearches

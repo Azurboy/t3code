@@ -8,14 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
-import {
-  AtSignIcon,
-  ChevronRightIcon,
-  MessagesSquareIcon,
-  PlusIcon,
-  Settings2Icon,
-  SquarePenIcon,
-} from "lucide-react";
+import { AtSignIcon, HouseIcon, MessagesSquareIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -24,6 +17,7 @@ import {
   DraftId,
   useComposerDraftStore,
 } from "~/composerDraftStore";
+import { attachSidebarTree } from "~/lib/sidebarTree";
 import { cn } from "~/lib/utils";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -31,16 +25,17 @@ import { useScratchProject } from "~/hooks/useScratchProject";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
-import { BotEditor } from "../BotEditor";
+import { BotEditor, useBotHostLabel } from "../BotEditor";
 import { selectBot } from "../chat/botSelection";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
+import { SidebarFolderRow } from "./SidebarFolderRow";
 
 export function SidebarBots({
   environmentId,
-  hostLabel,
+  current,
   project,
   target,
   threads,
@@ -49,7 +44,7 @@ export function SidebarBots({
   onChoose,
 }: {
   environmentId: EnvironmentId;
-  hostLabel: string | undefined;
+  current: boolean;
   project: (ScopedProjectRef & { name: string }) | null;
   target: ComposerThreadTarget | null;
   threads: readonly EnvironmentThreadShell[];
@@ -58,6 +53,7 @@ export function SidebarBots({
   onChoose: () => void;
 }) {
   const gt = useGT();
+  const hostLabel = useBotHostLabel(environmentId, true);
   const profiles = useAtomValue(
     serverEnvironment.settingsValueAtom(environmentId),
     (settings) => settings?.botProfiles,
@@ -78,7 +74,9 @@ export function SidebarBots({
   const composer = useComposerHandleContext();
   const newThread = useNewThreadHandler();
   const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
-  if (!profiles || (!canEdit && profiles.length === 0)) return null;
+  // Another host can open its own chats, never attach a one-off Bot to the active composer.
+  if (!profiles || (!current && !supportsChats)) return null;
+  if (profiles.length === 0 && (!canEdit || (!current && !editing))) return null;
   const hasScratch = scratchWorkspaceRootFor(environmentId) !== null;
   const canStart = canAsk && (project !== null || hasScratch);
   const botThreads = supportsChats
@@ -145,7 +143,7 @@ export function SidebarBots({
       .finally(() => setOpening(false));
   };
   return (
-    <div className="mb-1">
+    <div ref={attachSidebarTree} role="group" aria-label={hostLabel} className="mb-1">
       <div className="flex items-center gap-1 pe-1">
         <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
           <T>Bots</T>
@@ -185,148 +183,140 @@ export function SidebarBots({
             const attention = items.needsYou.length + items.blocked.length;
             const activeHome = selected && activeBot.kind === "home";
             const canAskHere = canAsk && target !== null && !draftBot;
-            const open = () => {
-              if (!supportsChats) {
-                if (target) ask(bot, target);
-                else void start(bot, "once");
-              } else if (home) {
-                onOpenThread(scopeThreadRef(environmentId, home.id));
-              } else if (homeDraft) {
-                onOpenDraft(homeDraft);
-              } else if (hasScratch) {
-                void start(bot, "home");
+            const showChats = supportsChats && (expandedChats[bot.id] ?? selected);
+            const toggle = () => {
+              if (supportsChats) {
+                setExpandedChats((current) => ({ ...current, [bot.id]: !showChats }));
+              } else if (target) {
+                ask(bot, target);
+              } else {
+                start(bot, "once");
               }
             };
+            const openHome = () => {
+              if (home) onOpenThread(scopeThreadRef(environmentId, home.id));
+              else if (homeDraft) onOpenDraft(homeDraft);
+              else if (hasScratch && canAsk) start(bot, "home");
+            };
+            const hasHome = home !== null || homeDraft !== undefined;
             const visible = showAll === bot.id ? chats : chats.slice(0, 5);
             // Keep a chat opened through Items or project history visible even when older.
             const active = chats.find((chat) => chat.id === currentThreadId);
             if (active && !visible.includes(active)) visible.push(active);
-            const showChats = expandedChats[bot.id] ?? selected;
+            const rowId = `bot:${environmentId}:${bot.id}`;
             const startLabel = gt`Start a chat with ${{ name: bot.name }}`;
             const startButton = (
               <Button
                 variant="ghost-muted"
                 size="icon-xs"
+                data-sidebar-action-for={rowId}
                 title={startLabel}
                 aria-label={startLabel}
                 disabled={opening}
                 {...(!supportsChats ? { onClick: () => start(bot, "once") } : {})}
               >
-                <SquarePenIcon aria-hidden />
+                <PlusIcon aria-hidden />
               </Button>
             );
             return (
               <div key={bot.id}>
-                <div
-                  className={cn(
-                    "group/bot flex items-center gap-0.5 rounded-md pe-1 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
-                    activeHome && "bg-sidebar-row-active text-sidebar-foreground",
-                  )}
-                >
-                  {chats.length > 0 ? (
-                    <Button
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={gt`Chats with ${{ name: bot.name }}`}
-                      aria-expanded={showChats}
-                      onClick={() =>
-                        setExpandedChats((current) => ({ ...current, [bot.id]: !showChats }))
-                      }
-                    >
-                      <ChevronRightIcon
-                        aria-hidden
-                        className={cn("size-3.5 rtl:-scale-x-100", showChats && "rotate-90")}
-                      />
-                    </Button>
-                  ) : (
-                    <span className="size-5 shrink-0" />
-                  )}
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
-                    aria-label={
-                      supportsChats
-                        ? gt`Open ${{ name: bot.name }}’s home chat`
-                        : gt`Ask ${{ name: bot.name }}`
-                    }
-                    aria-description={attention > 0 ? gt`Needs attention` : undefined}
-                    aria-current={activeHome ? "page" : undefined}
-                    disabled={
-                      supportsChats
-                        ? !home && !homeDraft && (!canAsk || !hasScratch || opening)
-                        : target
-                          ? !canAskHere
-                          : !canStart || opening
-                    }
-                    onClick={open}
-                  >
-                    <span aria-hidden className="w-5 shrink-0 truncate text-center">
+                <SidebarFolderRow
+                  data-sidebar-row={rowId}
+                  label={bot.name}
+                  icon={
+                    <span aria-hidden className="w-4 shrink-0 truncate text-center">
                       {bot.avatar}
                     </span>
-                    <span className="truncate" dir="auto">
-                      {bot.name}
-                    </span>
-                    {attention > 0 ? (
-                      <span className="ms-auto shrink-0 text-xs font-medium tabular-nums text-warning-foreground">
-                        {attention}
-                      </span>
-                    ) : null}
-                  </button>
-                  <div
-                    className={cn(
-                      "flex items-center gap-0.5",
-                      !selected &&
-                        "pointer-fine:opacity-0 pointer-fine:group-focus-within/bot:opacity-100 pointer-fine:group-hover/bot:opacity-100",
-                    )}
-                  >
-                    {supportsChats && canAskHere && !selected ? (
-                      <Button
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        title={gt`Ask ${{ name: bot.name }} on the next message`}
-                        aria-label={gt`Ask ${{ name: bot.name }}`}
-                        onClick={() => ask(bot, target)}
+                  }
+                  expanded={supportsChats ? showChats : undefined}
+                  aria-label={supportsChats ? bot.name : gt`Ask ${{ name: bot.name }}`}
+                  aria-description={attention > 0 ? gt`Needs attention` : undefined}
+                  disabled={!supportsChats && (target ? !canAskHere : !canStart || opening)}
+                  onClick={toggle}
+                  count={
+                    attention > 0 ? (
+                      <span className="text-warning-foreground">{attention}</span>
+                    ) : null
+                  }
+                  hoverActions={
+                    <>
+                      {supportsChats && canAskHere && !selected ? (
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-xs"
+                          data-sidebar-action-for={rowId}
+                          title={gt`Ask ${{ name: bot.name }} on the next message`}
+                          aria-label={gt`Ask ${{ name: bot.name }}`}
+                          onClick={() => ask(bot, target)}
+                        >
+                          <AtSignIcon aria-hidden />
+                        </Button>
+                      ) : null}
+                      {canEdit ? (
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-xs"
+                          data-sidebar-action-for={rowId}
+                          title={gt`Edit ${{ name: bot.name }}`}
+                          aria-label={gt`Edit ${{ name: bot.name }}`}
+                          onClick={() => setEditing(bot)}
+                        >
+                          <Settings2Icon aria-hidden />
+                        </Button>
+                      ) : null}
+                    </>
+                  }
+                  action={
+                    supportsChats && canAsk ? (
+                      <BotWorkspacePicker
+                        environmentId={environmentId}
+                        projects={workspaces.projects}
+                        onSelect={(selected) => {
+                          setExpandedChats((current) => ({ ...current, [bot.id]: true }));
+                          start(bot, "chat", scopeProjectRef(environmentId, selected.id));
+                        }}
                       >
-                        <AtSignIcon aria-hidden />
-                      </Button>
-                    ) : null}
-                    {canEdit ? (
-                      <Button
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        title={gt`Edit ${{ name: bot.name }}`}
-                        aria-label={gt`Edit ${{ name: bot.name }}`}
-                        onClick={() => setEditing(bot)}
-                      >
-                        <Settings2Icon aria-hidden />
-                      </Button>
-                    ) : null}
-                  </div>
-                  {supportsChats && canAsk ? (
-                    <BotWorkspacePicker
-                      environmentId={environmentId}
-                      projects={workspaces.projects}
-                      onSelect={(selected) => {
-                        setExpandedChats((current) => ({ ...current, [bot.id]: true }));
-                        start(bot, "chat", scopeProjectRef(environmentId, selected.id));
-                      }}
-                    >
-                      {startButton}
-                    </BotWorkspacePicker>
-                  ) : !supportsChats && canStart && target ? (
-                    startButton
-                  ) : null}
-                </div>
-                {showChats && chats.length > 0 ? (
+                        {startButton}
+                      </BotWorkspacePicker>
+                    ) : !supportsChats && canStart && target ? (
+                      startButton
+                    ) : null
+                  }
+                />
+                {showChats ? (
                   <div
                     role="group"
                     aria-label={gt`Chats with ${{ name: bot.name }}`}
                     className="ms-2.5 border-s border-sidebar-border ps-2"
                   >
+                    {hasHome || (hasScratch && canAsk) ? (
+                      <button
+                        type="button"
+                        data-sidebar-row={`${rowId}:home`}
+                        data-sidebar-parent={rowId}
+                        aria-label={gt`Open ${{ name: bot.name }}’s home chat`}
+                        aria-current={activeHome ? "page" : undefined}
+                        disabled={!hasHome && opening}
+                        onClick={openHome}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          activeHome && "bg-sidebar-row-active text-sidebar-foreground",
+                        )}
+                      >
+                        <HouseIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span className="truncate">{home?.title || gt`Home chat`}</span>
+                      </button>
+                    ) : chats.length === 0 ? (
+                      <div className="px-2 py-1.5 text-xs text-sidebar-muted-foreground">
+                        <T>No threads yet</T>
+                      </div>
+                    ) : null}
                     {visible.map((chat) => (
                       <button
                         type="button"
                         key={chat.id}
+                        data-sidebar-row={`${rowId}:chat:${chat.id}`}
+                        data-sidebar-parent={rowId}
                         className={cn(
                           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                           chat.id === currentThreadId &&
@@ -361,6 +351,8 @@ export function SidebarBots({
                       <Button
                         variant="ghost-muted"
                         size="compact"
+                        data-sidebar-row={`${rowId}:more`}
+                        data-sidebar-parent={rowId}
                         onClick={() => setShowAll(showAll === bot.id ? null : bot.id)}
                       >
                         {showAll === bot.id ? gt`Show fewer` : gt`Show all chats`}

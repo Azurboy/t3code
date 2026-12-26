@@ -32,13 +32,24 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { FieldRow } from "../settings/controls.tsx";
 
-export function BotFolderPicker(props: {
-  readonly environmentId: EnvironmentId;
-  readonly disabled: boolean;
-  readonly onChoose: (id: ProjectId) => void;
-  readonly onBusy: (pending: boolean) => void;
-}) {
-  const { environmentId, onChoose, onBusy } = props;
+export function BotFolderPicker(
+  props: {
+    readonly environmentId: EnvironmentId;
+    readonly onChoose: (id: ProjectId) => void;
+  } & (
+    | { readonly inline: true }
+    | {
+        readonly inline?: false;
+        readonly disabled: boolean;
+        readonly onBusy: (pending: boolean) => void;
+      }
+  ),
+) {
+  const { environmentId, onChoose } = props;
+  // A dismissed inline picker cancels its registration. A different Bot must not inherit that busy state.
+  const [busy, setBusy] = useState(false);
+  const disabled = props.inline ? busy : props.disabled;
+  const onBusy = props.inline ? setBusy : props.onBusy;
   const m = useMessages();
   const scratchRoot = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -49,7 +60,7 @@ export function BotFolderPicker(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom);
 
   const canAdd = permitted && canCreateProjectInEnvironment(presentation?.connection.phase);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(props.inline === true);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -122,33 +133,35 @@ export function BotFolderPicker(props: {
       title={project.title}
       subtitle={project.workspaceRoot}
       subtitleLines={0}
-      disabled={props.disabled}
+      disabled={disabled}
       onPress={() => onChoose(project.id)}
     />
   );
   return (
     <View layout={{ gap: 8 }}>
-      <Button
-        label={m(msg("New chat"))}
-        icon={expanded ? "chevron.up" : "plus"}
-        fullWidth
-        disabled={props.disabled}
-        onPress={toggle}
-      />
+      {!props.inline ? (
+        <Button
+          label={m(msg("New chat"))}
+          icon={expanded ? "chevron.up" : "plus"}
+          fullWidth
+          disabled={disabled}
+          onPress={toggle}
+        />
+      ) : null}
       {expanded ? (
         <GroupedSection title={m(msg("Choose a project"))} problem={error ?? undefined} separated>
           <FieldRow
             defaultValue=""
             placeholder={searchLabel}
             verbatim
-            disabled={props.disabled}
+            disabled={disabled}
             onChange={search}
           />
           {add ? (
             <Button
               icon="plus"
               label={m(msg("Add project"))}
-              disabled={props.disabled}
+              disabled={disabled}
               onPress={() => void addFolder()}
             />
           ) : null}

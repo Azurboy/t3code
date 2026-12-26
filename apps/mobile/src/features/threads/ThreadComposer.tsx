@@ -1,3 +1,4 @@
+import { botSelectionForDraft } from "@t3tools/client-runtime/bots";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotProfile } from "@t3tools/contracts/bots";
 import { Chip } from "../../components/ui/Chip";
@@ -350,7 +351,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
-    botSelection,
+    botSelection: storedBot,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const botProfiles =
@@ -364,6 +365,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       : undefined;
   const activeBot =
     threadBot && props.serverConfig?.settings.botProfiles?.find((bot) => bot.id === threadBot.id);
+  const botSelection = botSelectionForDraft(storedBot, botProfiles);
   const selectedBot =
     botSelection &&
     (!botSelection.botChat ||

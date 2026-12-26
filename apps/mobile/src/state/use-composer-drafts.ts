@@ -1,4 +1,4 @@
-import { BotSelection } from "@t3tools/contracts/bots";
+import { BotSelection, type BotChatKind, type BotProfile } from "@t3tools/contracts/bots";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -2341,6 +2341,19 @@ export function removeComposerDraftsForEnvironment(
         !draftKey.startsWith(environmentPrefix) && draft.project?.environmentId !== environmentId,
     ),
   );
+}
+
+export function newBotDraft(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  bot: Pick<BotProfile, "id" | "revision">,
+  botChat: BotChatKind,
+) {
+  const draftId = createNewTaskDraft({ environmentId, projectId });
+  updateComposerDraftSettings(draftId, {
+    botSelection: { botId: bot.id, botRevision: bot.revision, botChat },
+  });
+  return { environmentId, projectId, draftId };
 }
 
 export function createNewTaskDraft(

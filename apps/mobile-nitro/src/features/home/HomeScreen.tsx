@@ -166,6 +166,7 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
+import { BotFolder } from "./BotFolder.tsx";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -219,6 +220,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  botFolder: Parameters<typeof BotFolder>[0];
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
@@ -273,6 +275,7 @@ const SHELF_PREFERENCE = {
 } as const;
 
 const chatRenderers: ListRenderers<Rows> = {
+  botFolder: ({ item }) => <BotFolder key={item.key} {...item.data} />,
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
@@ -371,6 +374,7 @@ function measureChatRows(
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
+    botFolder: measured("botFolder"),
     projectFolderMore: measured("projectFolderMore"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
@@ -399,6 +403,10 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
+  botFolder: (left, right) =>
+    left.data.expanded === right.data.expanded &&
+    left.data.sectionTitle === right.data.sectionTitle &&
+    left.data.sidebarPane === right.data.sidebarPane,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -1477,7 +1485,60 @@ function ChatsContent() {
     [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
+  const [expandedBots, setExpandedBots] = useState<ReadonlySet<string>>(() => new Set());
+  const botFolders = useMemo(() => {
+    if (searchOpen || searching || selectionMode || projectScope !== null) return [];
+    const entries: ListItem<Rows, "botFolder">[] = [];
+    for (const { environmentId, environmentLabel } of filterEnvironments) {
+      if (
+        (environmentFilter !== "all" && environmentFilter !== environmentId) ||
+        !connectedEnvironmentIds.has(environmentId)
+      )
+        continue;
+      const config = serverConfigs.get(environmentId);
+      if (config?.botChats !== true) continue;
+      const label = m(msg("Bots"));
+      const sectionTitle =
+        environmentFilter === "all" && filterEnvironments.length > 1
+          ? label + " · " + environmentLabel
+          : label;
+      for (const [index, bot] of (config.settings.botProfiles ?? []).entries()) {
+        const key = `bot-folder:${environmentId}:${bot.id}`;
+        entries.push({
+          type: "botFolder",
+          key,
+          data: {
+            environmentId,
+            botId: bot.id,
+            sectionTitle: index === 0 ? sectionTitle : null,
+            expanded: expandedBots.has(key),
+            sidebarPane: inSidebar,
+            onToggle: () =>
+              setExpandedBots((previous) => {
+                const next = new Set(previous);
+                if (!next.delete(key)) next.add(key);
+                return next;
+              }),
+          },
+        });
+      }
+    }
+    return entries;
+  }, [
+    searchOpen,
+    searching,
+    selectionMode,
+    projectScope,
+    filterEnvironments,
+    m,
+    environmentFilter,
+    connectedEnvironmentIds,
+    serverConfigs,
+    expandedBots,
+    inSidebar,
+  ]);
   const hasAnyThreads =
+    botFolders.length > 0 ||
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
@@ -1642,7 +1703,7 @@ function ChatsContent() {
         },
       });
     }
-    const next: ListItem<Rows>[] = [...chips, ...listRows];
+    const next: ListItem<Rows>[] = [...chips, ...botFolders, ...listRows];
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
@@ -1674,6 +1735,7 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
+    botFolders,
     environmentCount,
     rowChipsKey,
     rowChips,

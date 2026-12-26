@@ -13,6 +13,7 @@ import {
   botMemoryPrefix,
   botProfilesPatch,
   botProjectLabels,
+  botSelectionForDraft,
   botTemplates,
   matchBotProfiles,
   matchBotWorkspaces,
@@ -61,6 +62,24 @@ describe("Bot workspaces", () => {
     expect(matchBotWorkspaces(choices, "审查")).toEqual(choices);
     expect(matchBotWorkspaces(choices, "科研 resume")).toEqual([lab]);
     expect(matchBotWorkspaces(choices, "/work/other")).toHaveLength(1);
+  });
+
+  it("uses an edit from another client for a new chat without retargeting a one-off or queued message", () => {
+    const original = saveBot([], { ...botDraft(), name: "Designer" })[0]!;
+    const edited = saveBot(
+      [original],
+      { ...botDraft(original), prompt: "Check contrast" },
+      original,
+    );
+    const once = { botId: original.id, botRevision: 1 };
+    const chat = { ...once, botChat: "chat" } as const;
+    const queued = botSelectionForDraft(chat, [original]);
+    expect(botSelectionForDraft(chat, edited)).toEqual({ ...chat, botRevision: 2 });
+    expect(botSelectionForDraft({ ...chat, botChat: "home" }, edited)?.botRevision).toBe(2);
+    expect(queued?.botRevision).toBe(1);
+    expect(botSelectionForDraft(once, edited)).toBe(once);
+    expect(botSelectionForDraft(chat, [])).toBe(chat);
+    expect(botSelectionForDraft(undefined, edited)).toBeUndefined();
   });
 
   it("edits a legacy role without carrying its old folder into new chats", () => {

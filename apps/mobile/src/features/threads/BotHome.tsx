@@ -20,8 +20,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   botHomeDraftAtom,
   composerDraftsLoadedAtom,
-  createNewTaskDraft,
-  updateComposerDraftSettings,
+  newBotDraft,
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { BotFolderPicker } from "./BotFolderPicker";
@@ -67,15 +66,9 @@ export function BotHome(props: {
     selectDetail({ name: "Thread", params: { environmentId, threadId: thread.id } });
   };
   const start = (target: ProjectId, botChat: BotChatKind) => {
-    const draftId = createNewTaskDraft({ environmentId, projectId: target });
-    updateComposerDraftSettings(draftId, {
-      botSelection: { botId: bot.id, botRevision: bot.revision, botChat },
-    });
+    const draft = newBotDraft(environmentId, target, bot, botChat);
     props.onClose();
-    selectDetail({
-      name: "Thread",
-      params: { draft: { environmentId, projectId: target, draftId } },
-    });
+    selectDetail({ name: "Thread", params: { draft } });
   };
   const openHome = async () => {
     if (request.current) return;

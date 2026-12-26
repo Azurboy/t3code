@@ -27,13 +27,24 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function BotFolderPicker(props: {
-  readonly environmentId: EnvironmentId;
-  readonly disabled: boolean;
-  readonly onChoose: (id: ProjectId) => void;
-  readonly onBusy: (pending: boolean) => void;
-}) {
-  const { environmentId, onChoose, onBusy } = props;
+export function BotFolderPicker(
+  props: {
+    readonly environmentId: EnvironmentId;
+    readonly onChoose: (id: ProjectId) => void;
+  } & (
+    | { readonly inline: true }
+    | {
+        readonly inline?: false;
+        readonly disabled: boolean;
+        readonly onBusy: (pending: boolean) => void;
+      }
+  ),
+) {
+  const { environmentId, onChoose } = props;
+  // A dismissed inline picker cancels its registration. A different Bot must not inherit that busy state.
+  const [busy, setBusy] = useState(false);
+  const disabled = props.inline ? busy : props.disabled;
+  const onBusy = props.inline ? setBusy : props.onBusy;
   const m = useMessages();
   const scratchRoot = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -45,7 +56,7 @@ export function BotFolderPicker(props: {
   const create = useAtomCommand(projectEnvironment.create, { reportFailure: false });
 
   const canAdd = permitted && canCreateProjectInEnvironment(presentation?.connection.phase);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(props.inline === true);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -111,9 +122,9 @@ export function BotFolderPicker(props: {
     <Pressable
       key={project.id}
       accessibilityRole="button"
-      accessibilityState={{ disabled: props.disabled }}
+      accessibilityState={{ disabled }}
       className="min-h-12 flex-row items-center gap-2 px-3 py-2 active:opacity-60"
-      disabled={props.disabled}
+      disabled={disabled}
       onPress={() => onChoose(project.id)}
     >
       <SymbolView name="folder" size={18} tintColorClassName="text-foreground-muted" />
@@ -127,20 +138,22 @@ export function BotFolderPicker(props: {
   );
   return (
     <View className="gap-2">
-      <Button
-        label={m(msg("New chat"))}
-        icon={expanded ? "chevron.up" : "plus"}
-        fullWidth
-        disabled={props.disabled}
-        onPress={toggle}
-      />
+      {!props.inline ? (
+        <Button
+          label={m(msg("New chat"))}
+          icon={expanded ? "chevron.up" : "plus"}
+          fullWidth
+          disabled={disabled}
+          onPress={toggle}
+        />
+      ) : null}
       {expanded ? (
         <View className="gap-1">
           <Text className="text-sm text-foreground-muted">{m(msg("Choose a project"))}</Text>
           <TextInput
             value={query}
             onChangeText={search}
-            editable={!props.disabled}
+            editable={!disabled}
             placeholder={searchLabel}
             accessibilityLabel={searchLabel}
             autoCorrect={false}
@@ -151,7 +164,7 @@ export function BotFolderPicker(props: {
             <Button
               icon="plus"
               label={m(msg("Add project"))}
-              disabled={props.disabled}
+              disabled={disabled}
               onPress={() => void addFolder()}
             />
           ) : null}

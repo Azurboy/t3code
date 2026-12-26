@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import {
   BOT_LIMITS,
   DEFAULT_BOT_AVATAR,
@@ -17,7 +19,8 @@ import { ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "~/hooks/useSettings";
-import { useEnvironmentLabel } from "~/state/environments";
+import { environmentCatalog } from "~/connection/catalog";
+import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
 import { useEnvironmentScope } from "~/state/session";
 import { Button } from "./ui/button";
 import {
@@ -33,6 +36,27 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 
+// Use the same machine labels as Settings. Keep the distinguishing part visible in a narrow sidebar.
+export function useBotHostLabel(environmentId: EnvironmentId, compact = false) {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => {
+    if (compact && catalog.entries.size < 2) return undefined;
+    const entry = catalog.entries.get(environmentId);
+    if (!entry) return undefined;
+    const label = entry.target.label;
+    const matches = [...catalog.entries.values()]
+      .filter((candidate) => candidate.target.label === label)
+      .map((candidate) => ({
+        environmentId: candidate.target.environmentId,
+        label,
+        displayUrl: connectionCatalogDisplayUrl(candidate),
+      }));
+    const host = matches.find((candidate) => candidate.environmentId === environmentId);
+    if (!host || matches.length === 1) return label;
+    const { secondary } = settingsScopeEnvironmentLabels(host, matches);
+    return compact ? secondary : `${label} · ${secondary}`;
+  });
+}
+
 export function BotEditor({
   environmentId,
   bot,
@@ -46,7 +70,7 @@ export function BotEditor({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const host = useEnvironmentLabel(environmentId);
+  const host = useBotHostLabel(environmentId);
   const profiles = useEnvironmentSettings(environmentId, (settings) => settings.botProfiles);
   const update = useUpdateEnvironmentSettings(environmentId);
   const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);

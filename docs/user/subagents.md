@@ -20,15 +20,19 @@ A Bot is a reusable role on one computer. Use **Bots → +** in the sidebar, or 
 
 ### Choose a conversation
 
-- **Home chat** opens the same conversation each time you select the Bot in the sidebar. On mobile, open **Bots**, choose the Bot and tap **Home chat**. Home uses a separate scratch workspace. Use a project chat for work that needs a particular repository.
+- **Home chat** reopens a dedicated conversation. Expand the Bot in the sidebar and choose **Home chat** or the title of the existing home conversation. On mobile, open **Bots**, choose the Bot and tap **Home chat**. Home uses a separate scratch workspace. Use a project chat for work that needs a particular repository.
 - **New chat** starts an independent conversation in a project you choose. It uses the Bot’s saved instructions and the notes for the selected project. Each chat keeps its own history.
 - **@** sends one task from an existing thread. Type `@`, pick a Bot and check the recipient above the composer. Remove it there to send a regular message. A name in pasted text alone does not dispatch anything.
 
-The first message creates a Home or project chat. Future turns in that chat use the current profile. You can ask another Bot for one task with `@` and then continue with the original Bot. Deleting a profile leaves the conversation readable. A server with only the original Bot feature supports single tasks until you update it.
+The first message creates a Home or project chat. A draft uses the latest profile synced from that computer when you send, including edits made on another device. Future turns in that chat use the current profile. You can ask another Bot for one task with `@` and then continue with the original Bot. Deleting a profile leaves the conversation readable. A server with only the original Bot feature supports single tasks until you update it.
 
 ### Use one Bot in several projects
 
-Choose the pencil beside a Bot or **New chat** in its chat bar, then select a project on that computer. On mobile, open the Bot and tap **New chat**. The project belongs to the thread. You can have a Designer working on a recording app and a website at the same time. Expand the Designer in the sidebar to reopen either chat by its title and project.
+Select the Bot’s name to expand or collapse its conversations without leaving your current chat. Choose **+** on the right of its row to start a new one, even when the list is collapsed. Pick a project on that computer to open an empty composer. Nothing is sent until you send a message.
+
+On desktop and web, Bots from other connected computers stay in the sidebar when you switch projects. You can edit a remote Bot there and start a chat in one of that computer’s projects. The sidebar’s machine filter also applies to Bots. To create the first Bot on a computer, open one of its projects. Only Bots on the current computer are available for a one-off `@` request.
+
+The same Bot can work on a recording app and a website in separate threads. The project belongs to the thread. Reopen either conversation by its title and project. You can also start one with **New chat** in the Bot’s chat bar or from the mobile Bots menu.
 
 - Use **Add folder** to register an existing directory as a T3 project. On mobile, paste the path on the connected computer. This adds the project immediately.
 - On desktop and web you can change a draft's project before sending its first message. Check the path and checkout. If you choose a separate Git worktree, T3 runs the thread in that checkout.

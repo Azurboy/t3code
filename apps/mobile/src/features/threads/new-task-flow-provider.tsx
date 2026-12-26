@@ -1,3 +1,4 @@
+import { botSelectionForDraft } from "@t3tools/client-runtime/bots";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -830,6 +831,10 @@ export function NewTaskFlowProvider(
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
     const text = trimMessageText(draft.text);
+    const botSelection = botSelectionForDraft(
+      draft.botSelection,
+      selectedEnvironmentServerConfig?.settings.botProfiles,
+    );
     const draftModelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
@@ -860,7 +865,7 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
-      ...(draft.botSelection ? { botSelection: draft.botSelection } : {}),
+      ...(botSelection ? { botSelection } : {}),
       runtimeMode: resolveNewThreadRuntimeMode(
         draft.runtimeMode,
         defaultRuntimeMode,

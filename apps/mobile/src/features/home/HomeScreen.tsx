@@ -77,6 +77,7 @@ import {
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { useBotFolders } from "../threads/BotFolders";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
   useThreadListProjectFolders,
@@ -221,13 +222,17 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 
 /** The row at the top of the list and how far it sits from the viewport's top edge. */
 function createListScrollAnchor() {
+  let headerHeight = ANDROID_LIST_TOP_SPACER_HEIGHT;
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
+    onMetricsChange: ({ headerSize }: { headerSize: number }) => {
+      headerHeight = headerSize;
+    },
     record: (state: LegendListState | undefined) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
-      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
-      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      // Row positions exclude the list header (spacer and Bot folders); the scroll offset includes it.
+      const top = state.positionAtIndex(state.start) + headerHeight;
       anchor = { key: row.key, viewOffset: top - state.scroll };
     },
     resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
@@ -624,7 +629,17 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const botFolders = useBotFolders({
+    environmentIds: searchEnvironmentIds,
+    environmentLabelsById,
+    visible: !props.searchActive && !hasSearchQuery && !selectionMode && !scopedProjectGroup,
+    pane: sidebarSurface ? "sidebar" : "screen",
+    threads: props.threads,
+    projects: props.projects,
+    onSelect: selectThread,
+  });
   const hasAnyThreads =
+    !!botFolders ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
@@ -640,7 +655,8 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted =
+    hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0 || !!botFolders);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -1079,6 +1095,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      {botFolders}
     </>
   );
 
@@ -1121,7 +1138,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && threadListItems.length === 0 && !botFolders) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
@@ -1175,6 +1192,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 recycleItems
                 extraData={extraData}
                 ListHeaderComponent={listHeader}
+                onMetricsChange={scrollAnchor.onMetricsChange}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={

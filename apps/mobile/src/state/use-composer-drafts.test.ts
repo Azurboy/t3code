@@ -199,6 +199,7 @@ import {
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
+  newBotDraft,
   createComposerDraftContextHistory,
   findLocalComposerClipboardAttachment,
   setComposerDraftContext,
@@ -1487,11 +1488,20 @@ describe("mobile composer drafts", () => {
     const clip = { environmentId, projectId: ProjectId.make("clip") };
     const lab = { environmentId, projectId: ProjectId.make("lab") };
     const selection = { botId: "designer", botRevision: 2, botChat: "chat" } as const;
-    const first = createNewTaskDraft(clip);
-    updateComposerDraftSettings(first, { botSelection: selection });
+    const bot = { id: selection.botId, revision: selection.botRevision };
+    const { draftId: first } = newBotDraft(environmentId, clip.projectId, bot, "chat");
+    expect(getComposerDraftSnapshot(first)).toMatchObject({
+      project: clip,
+      botSelection: selection,
+      text: "",
+    });
     setComposerDraftText(first, "Review the timeline");
-    const second = createNewTaskDraft(lab);
-    updateComposerDraftSettings(second, { botSelection: selection });
+    const { draftId: second } = newBotDraft(environmentId, lab.projectId, bot, "chat");
+    expect(getComposerDraftSnapshot(second)).toMatchObject({
+      project: lab,
+      botSelection: selection,
+      text: "",
+    });
     setComposerDraftText(second, "Review the controls");
     expect(getComposerDraftSnapshot(first)).toMatchObject({
       project: clip,

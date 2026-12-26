@@ -423,7 +423,7 @@ export function ThreadGroupHeader(props: {
 }
 
 export function ProjectFolderHeader(props: {
-  readonly scope: HomeProjectScope;
+  readonly scope: HomeProjectScope | { readonly title: string; readonly botAvatar: string };
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
@@ -433,7 +433,7 @@ export function ProjectFolderHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const project = props.scope.representative;
+  const scope = props.scope;
   const sidebarPane = props.sidebarPane === true;
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
@@ -458,15 +458,21 @@ export function ProjectFolderHeader(props: {
           paddingRight: 8,
         }}
       >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
-        />
+        {"botAvatar" in scope ? (
+          <Text fontSize={17} numberOfLines={1} layout={{ width: 20 }}>
+            {scope.botAvatar}
+          </Text>
+        ) : (
+          <ProjectFavicon
+            environmentId={scope.representative.environmentId}
+            projectTitle={scope.representative.title}
+            workspaceRoot={scope.representative.workspaceRoot}
+            faviconPath={scope.representative.faviconPath}
+            projectIcon={scope.representative.projectIcon}
+            size={20}
+            fallbackProjects={groupIconFallbacks(scope.projects, scope.representative)}
+          />
+        )}
         <Text
           fontSize={16}
           fontWeight="medium"

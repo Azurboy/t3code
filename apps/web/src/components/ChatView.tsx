@@ -3213,7 +3213,7 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
-  const [botItemsExpanded, setBotItemsExpanded] = useState(true);
+  const [botItemsOverride, setBotItemsExpanded] = useState<boolean>();
   const selectedBotBanner = useBotBanner(composerDraftTarget, environmentId, settings.botProfiles);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
@@ -4201,6 +4201,8 @@ export default function ChatView(props: ChatViewProps) {
     !embedded && bot && serverConfig?.botChats === true
       ? { environmentId, threadId: activeThread.id, bot }
       : null;
+  // Project chats already have their history in the sidebar. Leave the composer full width.
+  const botItemsExpanded = botItemsOverride ?? bot?.kind !== "chat";
   const botItemsSheet = prefersPlanSidebarSheet || rightPanelPresent;
   const botProfile = botChat
     ? settings.botProfiles?.find((profile) => profile.id === botChat.bot.id)

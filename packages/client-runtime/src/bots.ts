@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
+import { BOT_LIMITS, type BotProfile, type BotSelection } from "@t3tools/contracts/bots";
 import { indexText, matchIndexed, parseBotSearchQuery } from "@t3tools/shared/orca/botSearch";
 import { soulDescription } from "@t3tools/shared/orca/botSoul";
 import { isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
@@ -9,6 +9,19 @@ import { findProjectByPath, isScratchProject } from "./state/projects.ts";
 
 export { BOT_LIMITS };
 export const DEFAULT_BOT_AVATAR = "🤖";
+
+// A new conversation follows its host’s profile until Send. Keep one-off @ selections
+// pinned, and never drop a missing selection: the composer must block it instead.
+export function botSelectionForDraft(
+  selection: BotSelection | undefined,
+  profiles: readonly BotProfile[] | null | undefined,
+) {
+  if (!selection?.botChat) return selection;
+  const profile = profiles?.find((bot) => bot.id === selection.botId);
+  return profile && profile.revision > selection.botRevision
+    ? { ...selection, botRevision: profile.revision }
+    : selection;
+}
 
 export function availableBotWorkspaces(
   projects: readonly EnvironmentProject[],

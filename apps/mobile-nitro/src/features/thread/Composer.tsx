@@ -1,3 +1,4 @@
+import { botSelectionForDraft } from "@t3tools/client-runtime/bots";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { BotSelection } from "@t3tools/contracts/bots";
 import { openComposerBotsSheet } from "./ComposerBotsSheet.tsx";
@@ -899,7 +900,7 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
-  const botSelection = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.botSelection);
+  const storedBot = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.botSelection);
   const botProfiles =
     queuedEdit === null && !props.run?.approvals.length ? picks.config?.settings.botProfiles : null;
   const binding = useAtomValue(
@@ -910,6 +911,7 @@ export const Composer = memo(function Composer(props: {
     picks.config?.botChats === true && binding?.kind !== "task" ? binding : undefined;
   const activeBot =
     threadBot && picks.config?.settings.botProfiles?.find((bot) => bot.id === threadBot.id);
+  const botSelection = botSelectionForDraft(storedBot, botProfiles);
   const selectedBot =
     botSelection &&
     (!botSelection.botChat ||
@@ -1548,7 +1550,7 @@ export const Composer = memo(function Composer(props: {
       !canSend ||
       sendInFlightRef.current ||
       !attachmentsCurrent() ||
-      readComposerDraft(draftKey).botSelection !== botSelection
+      readComposerDraft(draftKey).botSelection !== storedBot
     )
       return;
     const sending = attachments;

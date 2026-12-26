@@ -451,7 +451,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
-function ThreadListSection(props: {
+export const ThreadListSectionDivider = memo(function ThreadListSectionDivider(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
 }) {
@@ -471,13 +471,6 @@ function ThreadListSection(props: {
       <View className={cn("h-px flex-1", sidebarPane ? "bg-drawer-border" : "bg-border")} />
     </View>
   );
-}
-
-const ThreadListSectionDivider = memo(function ThreadListSectionDivider(props: {
-  readonly label: string;
-  readonly pane?: "screen" | "sidebar";
-}) {
-  return <ThreadListSection {...props} />;
 });
 
 type ThreadListShelfHeaderProps = {
@@ -609,33 +602,12 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
 }) {
-  const gt = useGT();
   const { scope, targetProject, onNewThreadInProject } = props;
   const project = scope.representative;
-  const sidebarPane = props.pane === "sidebar";
-  const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
-  const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
-  const folderLabel =
-    props.dot === "attention"
-      ? gt`${{ project: scope.title }}, needs you`
-      : props.dot === "failed"
-        ? gt`${{ project: scope.title }}, failed`
-        : props.dot === "unread"
-          ? gt`${{ project: scope.title }}, done`
-          : props.dot === "working"
-            ? gt`${{ project: scope.title }}, working`
-            : scope.title;
   return (
-    <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
-      <Pressable
-        accessibilityLabel={folderLabel}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
-        disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-      >
+    <ThreadListFolderHeader
+      title={scope.title}
+      icon={
         <ProjectFavicon
           environmentId={project.environmentId}
           faviconPath={project.faviconPath}
@@ -645,6 +617,59 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           workspaceRoot={project.workspaceRoot}
           fallbackProjects={groupIconFallbacks(scope.projects, project)}
         />
+      }
+      collapsed={props.collapsed}
+      hiddenCount={props.hiddenCount}
+      dot={props.dot}
+      disabled={props.disabled}
+      pane={props.pane}
+      onToggle={() => props.onToggle(scope.key)}
+      onNewThread={
+        targetProject && onNewThreadInProject
+          ? () => onNewThreadInProject(targetProject)
+          : undefined
+      }
+    />
+  );
+});
+
+export const ThreadListFolderHeader = memo(function ThreadListFolderHeader(props: {
+  readonly title: string;
+  readonly icon: ReactNode;
+  readonly collapsed: boolean;
+  readonly hiddenCount: number;
+  readonly dot?: ProjectFolderDot | null;
+  readonly disabled?: boolean | undefined;
+  readonly pane?: "screen" | "sidebar" | undefined;
+  readonly onToggle: () => void;
+  readonly onNewThread?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const folderLabel =
+    props.dot === "attention"
+      ? gt`${{ project: props.title }}, needs you`
+      : props.dot === "failed"
+        ? gt`${{ project: props.title }}, failed`
+        : props.dot === "unread"
+          ? gt`${{ project: props.title }}, done`
+          : props.dot === "working"
+            ? gt`${{ project: props.title }}, working`
+            : props.title;
+  return (
+    <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
+      <Pressable
+        accessibilityLabel={folderLabel}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
+        disabled={props.disabled}
+        onPress={props.onToggle}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        {props.icon}
         <Text
           className={cn(
             "min-w-0 flex-1 text-base font-t3-medium",
@@ -652,7 +677,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           )}
           numberOfLines={1}
         >
-          {scope.title}
+          {props.title}
         </Text>
         {props.dot ? (
           <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
@@ -663,12 +688,12 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           </Text>
         ) : null}
       </Pressable>
-      {targetProject && onNewThreadInProject ? (
+      {props.onNewThread ? (
         <Pressable
-          accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
+          accessibilityLabel={gt`New thread in ${{ project: props.title }}`}
           accessibilityRole="button"
           className="h-10 w-8 items-center justify-center"
-          onPress={() => onNewThreadInProject(targetProject)}
+          onPress={props.onNewThread}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
           <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
@@ -679,7 +704,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         importantForAccessibility="no"
         className="h-10 w-7 items-center justify-center"
         disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
+        onPress={props.onToggle}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         <SymbolView
@@ -1062,7 +1087,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   );
 });
 
-const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMoreRow(props: {
+export const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMoreRow(props: {
   readonly folderKey: string;
   readonly hiddenCount: number;
   readonly pane?: "screen" | "sidebar";
