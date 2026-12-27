@@ -1,5 +1,6 @@
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { BotGrowth } from "@t3tools/contracts/bots";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -28,7 +29,9 @@ import {
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -484,6 +487,7 @@ function checkBotProfiles(
           (bot.avatarImage === undefined || bot.avatarImage === before.avatarImage) &&
           bot.prompt === before.prompt &&
           bot.memory === before.memory &&
+          (bot.growth === undefined || Equal.equals(bot.growth, before.growth)) &&
           bot.skills.length === before.skills.length &&
           bot.skills.every((skill, i) => skill === before.skills[i]))
       );
@@ -493,24 +497,43 @@ function checkBotProfiles(
   return Effect.fail(new ServerSettingsError({ settingsPath, operation: "bot-profiles-changed" }));
 }
 
+// Only the host can start a review window. A deletion also closes the old window,
+// so the next review can't immediately learn the same habit from old messages.
+function growthOnSave(
+  previous: BotGrowth | undefined,
+  next: BotGrowth | undefined,
+  now: number,
+): BotGrowth | undefined {
+  if (!next) return previous;
+  const { enabled, traits } = next;
+  if (!enabled) return { enabled, traits };
+  if (previous?.enabled && previous.since && Equal.equals(previous.traits, traits)) return previous;
+  return { enabled, traits, since: DateTime.formatIso(DateTime.makeUnsafe(now)) };
+}
+
 // Older clients replace the entire list without echoing newer fields. Match by id,
 // since a single save can also reorder, insert or delete Bots. Explicit null clears.
-function applySettingsPatch(current: ServerSettings, patch: ServerSettingsPatch): ServerSettings {
-  if (!patch.botProfiles || !current.botProfiles?.length) {
+function applySettingsPatch(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  now: number,
+): ServerSettings {
+  if (!patch.botProfiles) {
     return applyServerSettingsPatch(current, patch);
   }
-  const previous = new Map(current.botProfiles.map((bot) => [bot.id, bot]));
+  const previous = new Map(current.botProfiles?.map((bot) => [bot.id, bot]));
   return applyServerSettingsPatch(current, {
     ...patch,
     botProfiles: patch.botProfiles.map((bot) => {
       const before = previous.get(bot.id);
-      if (!before) return bot;
+      const growth = growthOnSave(before?.growth, bot.growth, now);
       return {
         ...bot,
-        ...(bot.avatarImage === undefined && before.avatarImage !== undefined
+        ...(growth ? { growth } : {}),
+        ...(bot.avatarImage === undefined && before?.avatarImage !== undefined
           ? { avatarImage: before.avatarImage }
           : {}),
-        ...(bot.defaultModelSelection === undefined && before.defaultModelSelection !== undefined
+        ...(bot.defaultModelSelection === undefined && before?.defaultModelSelection !== undefined
           ? { defaultModelSelection: before.defaultModelSelection }
           : {}),
       };
@@ -565,7 +588,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings(
         (currentSettings) =>
           checkBotProfiles(currentSettings, patch, "test settings").pipe(
-            Effect.map(() => applySettingsPatch(currentSettings, patch)),
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.map((now) => applySettingsPatch(currentSettings, patch, now)),
           ),
         guard,
       ),
@@ -574,7 +598,11 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.gen(function* () {
           yield* checkBotProfiles(currentSettings, patch, "test settings");
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applySettingsPatch(currentSettings, patch);
+          const patched = applySettingsPatch(
+            currentSettings,
+            patch,
+            yield* Clock.currentTimeMillis,
+          );
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -2092,7 +2120,8 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applySettingsPatch(current, patch)),
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.map((now) => applySettingsPatch(current, patch, now)),
           ),
         guard,
       ),
@@ -2101,7 +2130,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applySettingsPatch(current, patch);
+          const patched = applySettingsPatch(current, patch, yield* Clock.currentTimeMillis);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),

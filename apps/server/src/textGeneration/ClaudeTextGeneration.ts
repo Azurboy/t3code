@@ -336,6 +336,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+      if (managedMcpConfig && operation === "generateBotTrait") {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Claude cannot disable managed MCP servers for bot traits.",
+        });
+      }
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
@@ -413,7 +419,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       runClaudeCommand(true, withImages).pipe(
         Effect.filterOrElse(
           (result) =>
-            result.exitCode === 0 || !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
+            result.exitCode === 0 ||
+            operation === "generateBotTrait" ||
+            !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
           () => runClaudeCommand(false, withImages),
         ),
       );
@@ -499,6 +507,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     "ClaudeTextGeneration",
     <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
       Effect.scoped(runClaudeJson(request)),
-    { enforcesOutputSchema: true },
+    { enforcesOutputSchema: true, supportsBotTraits: true },
   );
 });

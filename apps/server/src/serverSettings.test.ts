@@ -112,6 +112,66 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect(
+    "starts growth at server time, protects it from old clients and forgets prior input on deletion or re-enable",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const bot = {
+          id: "writer",
+          revision: 1,
+          name: "Writer",
+          prompt: "Write.",
+          avatar: "",
+          skills: [],
+          memory: "",
+        };
+        const growth = {
+          enabled: true,
+          traits: [{ date: "2026-12-26", text: "I start with an example." }],
+          since: "1999-01-01T00:00:00.000Z",
+        };
+        const base = (botRevision: number) => [{ botId: bot.id, botRevision }];
+        const first = yield* service.updateSettings({
+          botProfiles: [{ ...bot, growth }],
+          botProfilesBase: [],
+        });
+        const added = first.botProfiles![0]!.growth!;
+        assert.isDefined(added.since);
+        assert.notEqual(added.since, growth.since);
+        yield* TestClock.adjust("1 second");
+        const legacy = yield* service.updateSettings({
+          botProfiles: [{ ...bot, revision: 2, name: "New name" }],
+          botProfilesBase: base(1),
+        });
+        assert.deepEqual(legacy.botProfiles![0]!.growth, added);
+        const removed = { ...legacy.botProfiles![0]!, growth: { ...added, traits: [] } };
+        assert.isTrue(
+          yield* Effect.isFailure(
+            service.updateSettings({ botProfiles: [removed], botProfilesBase: base(2) }),
+          ),
+        );
+        const after = yield* service.updateSettings({
+          botProfiles: [{ ...removed, revision: 3 }],
+          botProfilesBase: base(2),
+        });
+        const forgotten = after.botProfiles![0]!.growth!;
+        assert.notEqual(forgotten.since, added.since);
+        assert.deepEqual(forgotten.traits, []);
+        const paused = yield* service.updateSettings({
+          botProfiles: [{ ...removed, revision: 4, growth: { ...forgotten, enabled: false } }],
+          botProfilesBase: base(3),
+        });
+        assert.isUndefined(paused.botProfiles![0]!.growth!.since);
+        yield* TestClock.adjust("1 second");
+        const resumed = yield* service.updateSettings({
+          botProfiles: [{ ...removed, revision: 5 }],
+          botProfilesBase: base(4),
+        });
+        assert.notEqual(resumed.botProfiles![0]!.growth!.since, forgotten.since);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("does not let a stale device roll back or resurrect a Bot", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

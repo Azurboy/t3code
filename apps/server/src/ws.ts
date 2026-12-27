@@ -2467,6 +2467,7 @@ export const layerServerConfigWsRpc = (options: {
           botChats: true,
           botAvatarImages: true,
           botModelDefaults: true,
+          botGrowth: true,
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,

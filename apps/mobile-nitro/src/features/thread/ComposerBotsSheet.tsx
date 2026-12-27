@@ -9,7 +9,9 @@ import {
   botProfilesPatch,
   botTemplates,
   removeBot,
+  removeBotGrowthTrait,
   saveBot,
+  setBotGrowthEnabled,
   type BotDraft,
 } from "@t3tools/client-runtime/bots";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
@@ -32,10 +34,12 @@ import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { BotAvatarField } from "./BotAvatarField.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection, GroupedRow } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm } from "../../ui/uikit.ts";
-import { FieldRow, ValueRow } from "../settings/controls.tsx";
+import { FieldRow, ToggleRow, ValueRow } from "../settings/controls.tsx";
 import { ModelPickerContent } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 
@@ -107,6 +111,10 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     serverEnvironment.configValueAtom(target.environmentId),
     (config) => config?.botAvatarImages === true,
   );
+  const supportsGrowth = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.botGrowth === true,
+  );
   const [homeId, setHomeId] = useState<string | null>(target.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
   const connected = useAtomValue(
@@ -137,6 +145,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
+  const growthDisabled = busy || !writable || problem === "conflict";
   const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
   const warning = modelUnavailable
     ? m(msg("Model unavailable"))
@@ -153,19 +162,16 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     setError(null);
     setEditor(existing ? { draft, existing } : { draft });
   };
-  const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
+  const changeDraft = (change: (draft: BotDraft) => BotDraft) => {
     setError(null);
-    setEditor(
-      (current) =>
-        current && {
-          ...current,
-          draft: {
-            ...current.draft,
-            [field]: value,
-            ...(field === "avatar" ? { avatarImage: null } : {}),
-          },
-        },
-    );
+    setEditor((current) => current && { ...current, draft: change(current.draft) });
+  };
+  const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
+    changeDraft((draft) => ({
+      ...draft,
+      [field]: value,
+      ...(field === "avatar" ? { avatarImage: null } : {}),
+    }));
   };
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const scratchRoot = useAtomValue(
@@ -365,6 +371,48 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Unmarked rules apply across projects. Never include secrets."))}
           </Text>
+          {supportsGrowth ? (
+            <GroupedSection separated>
+              <ToggleRow
+                title={m(msg("Personality growth"))}
+                description={m(
+                  msg(
+                    "About every 3 days, the Home chat model reviews new messages in that chat. Project chats are excluded. This may use your quota. Turn off to stop learning and using saved habits.",
+                  ),
+                )}
+                value={editor.draft.growth?.enabled ?? false}
+                disabled={growthDisabled}
+                onChange={(enabled) => changeDraft((draft) => setBotGrowthEnabled(draft, enabled))}
+              />
+              {editor.draft.growth?.traits.map(({ date, text }, index) => (
+                <GroupedRow
+                  key={date + text}
+                  title={date}
+                  subtitle={text}
+                  subtitleLines={0}
+                  accessory={
+                    <Pressable
+                      accessibilityTitle={m(msg`Remove habit ${{ habit: text }}`)}
+                      disabled={growthDisabled}
+                      onPress={() => changeDraft((draft) => removeBotGrowthTrait(draft, index))}
+                      layout={{
+                        width: 44,
+                        height: 44,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Icon
+                        name="trash"
+                        size={18}
+                        color={growthDisabled ? theme.tertiary : theme.muted}
+                      />
+                    </Pressable>
+                  }
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
           {modelConfig ? (
             <GroupedSection>
               <ValueRow

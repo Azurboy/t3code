@@ -174,6 +174,51 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    // Home messages must never follow a writer fallback or a text API shadowing the agent id.
+    generateBotTrait: Effect.fn("TextGeneration.generateBotTrait")(function (input) {
+      const { instanceId, model } = input.modelSelection;
+      return installationGate.execute(
+        instanceId,
+        Effect.gen(function* () {
+          const instance = yield* registry.getInstance(instanceId);
+          const generateTrait = instance?.textGeneration.generateBotTrait;
+          const operation = "generateBotTrait";
+          if (!instance?.enabled || !generateTrait) {
+            return yield* new TextGenerationError({
+              operation,
+              detail: "The Home provider cannot generate bot traits without tools.",
+            });
+          }
+          const snapshot = yield* instance.snapshot.getSnapshot;
+          if (
+            !snapshot.enabled ||
+            !snapshot.installed ||
+            !isProviderAvailable(snapshot) ||
+            !isProviderTextGenerationCapable(snapshot) ||
+            snapshot.status === "error" ||
+            snapshot.auth.status === "unauthenticated" ||
+            snapshot.models.find((candidate) => candidate.slug === model)
+              ?.supportsTextGeneration === false ||
+            exhaustedUsageWindow(snapshot, DateTime.toEpochMillis(yield* DateTime.now), model)
+          ) {
+            return yield* new TextGenerationError({
+              operation,
+              detail: "The Home model is unavailable.",
+            });
+          }
+          return yield* generateTrait(input).pipe(
+            Effect.mapError(
+              () =>
+                // oxlint-disable-next-line t3code/require-error-cause -- CLI failures may contain private Home messages.
+                new TextGenerationError({
+                  operation,
+                  detail: "The Home model could not generate a bot trait.",
+                }),
+            ),
+          );
+        }),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

@@ -34,7 +34,7 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
 interface FakeCodexInput {
   output: string;
   lifecyclePort?: number;
-  requireArg?: string;
+  requireArg?: string | ReadonlyArray<string>;
   forbidArg?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
   requiredCwd?: string;
@@ -46,7 +46,8 @@ interface FakeCodexInput {
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
   const check = JSON.stringify({
-    requireArg: input.requireArg ?? null,
+    requiredArgs:
+      typeof input.requireArg === "string" ? [input.requireArg] : (input.requireArg ?? []),
     forbidArg: input.forbidArg ?? null,
     mcpServers: input.mcpServers ?? [],
     requiredCwd: input.requiredCwd ?? null,
@@ -131,8 +132,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  fail("output path is not canonical: " + outputPath, 16);',
         "}",
         'if (check.requireInstructions !== null && !instructions.includes(check.requireInstructions)) fail("missing writer task", 11);',
-        "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
-        '  fail("missing arg: " + check.requireArg, 8);',
+        "for (const arg of check.requiredArgs) {",
+        '  if (!originalArgs.includes(` ${arg} `)) fail("missing arg: " + arg, 8);',
         "}",
         "if (check.forbidArg !== null && originalArgs.includes(` ${check.forbidArg} `)) {",
         '  fail("forbidden arg: " + check.forbidArg, 9);',
@@ -189,6 +190,42 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect("keeps bot traits on the Home model with commands and delegation disabled", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ trait: "Lead with the decision.", replaces: 1 }),
+        models: ["another-model"],
+        launchArgs:
+          "--enable shell_tool --enable=multi_agent --enable goals -c features.js_repl=true",
+        requireArg: [
+          "--model synthetic-home",
+          "--config features.shell_tool=false",
+          "--config features.js_repl=false",
+          "--config features.goals=false",
+          "--config features.default_mode_request_user_input=false",
+          "--config features.send_message_to_user_async=false",
+          "--config agents.enabled=false",
+          '--config web_search="disabled"',
+        ],
+        forbidArg: "--enable",
+      },
+      (generation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* fs.makeTempDirectoryScoped();
+          const result = yield* generation.generateBotTrait!({
+            cwd,
+            prompt: "Private Home messages",
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("codex"),
+              "synthetic-home",
+            ),
+          });
+          expect(result).toEqual({ trait: "Lead with the decision.", replaces: 1 });
+        }),
+    ),
+  );
+
   it.effect("kills a stalled exec CLI when its request is interrupted", () =>
     Effect.gen(function* () {
       const probe = yield* makeProcessProbe;

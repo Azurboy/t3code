@@ -14,6 +14,8 @@ export const BOT_LIMITS = {
   skills: 24,
   skill: 96,
   memory: 3000,
+  traits: 15,
+  trait: 120,
 } as const;
 
 const JPEG_PREFIX = "data:image/jpeg;base64,";
@@ -60,6 +62,28 @@ export const OptionalBotFields = {
   botRevision: Schema.optional(BotRevision),
 };
 
+export const BotGrowth = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** The host sets a new consent boundary whenever learning starts or a trait is forgotten. */
+  since: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMaxLength(32),
+      Schema.makeFilter((value) => Number.isFinite(Date.parse(value))),
+    ),
+  ),
+  traits: Schema.Array(
+    Schema.Struct({
+      date: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
+      text: TrimmedNonEmptyString.check(
+        Schema.isMaxLength(BOT_LIMITS.trait * 2),
+        Schema.isPattern(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
+        Schema.makeFilter((text) => Array.from(text).length <= BOT_LIMITS.trait),
+      ),
+    }),
+  ).check(Schema.isMaxLength(BOT_LIMITS.traits)),
+});
+export type BotGrowth = typeof BotGrowth.Type;
+
 export const BotProfile = Schema.Struct({
   id: BotId,
   revision: BotRevision,
@@ -84,6 +108,7 @@ export const BotProfile = Schema.Struct({
     ),
   ).check(Schema.isMaxLength(BOT_LIMITS.skills)),
   memory: Schema.String.check(Schema.isMaxLength(BOT_LIMITS.memory)),
+  growth: Schema.optionalKey(BotGrowth),
 });
 export type BotProfile = typeof BotProfile.Type;
 export const BotProfiles = Schema.Array(BotProfile).check(

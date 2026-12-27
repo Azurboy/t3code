@@ -329,6 +329,16 @@ it.effect(
       assert.deepStrictEqual(r2, { title: "title:tg-service" });
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
+      const unsupported = yield* Effect.flip(
+        textGen.generateBotTrait({
+          cwd: input.cwd,
+          modelSelection: input.modelSelection,
+          prompt: "Private Home messages",
+        }),
+      );
+      assert.strictEqual(unsupported.operation, "generateBotTrait");
+      assert.strictEqual(loadAttempts, 2);
+
       yield* Scope.close(ownerScope, Exit.void);
       assert.deepStrictEqual(finalized, ["attempt-1", "attempt-2"]);
     }),

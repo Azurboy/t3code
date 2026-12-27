@@ -8,7 +8,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import type { BotTraitGenerationInput, ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -23,6 +23,11 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+
+const BotTraitOutput = Schema.Struct({
+  trait: Schema.NullOr(Schema.String),
+  replaces: Schema.NullOr(Schema.Int),
+});
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
@@ -127,11 +132,25 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** Bot Home context stays with the selected model and must not trigger tools. */
+    readonly supportsBotTraits?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
+
+  const generateBotTrait = Effect.fn(`${name}.generateBotTrait`)(function (
+    input: BotTraitGenerationInput,
+  ) {
+    return run({
+      operation: "generateBotTrait",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      modelSelection: input.modelSelection,
+      outputSchema: BotTraitOutput,
+    });
+  });
 
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
     `${name}.generateCommitMessage`,
@@ -248,6 +267,7 @@ export function fromRunner(
   });
 
   return {
+    ...(options?.supportsBotTraits ? { generateBotTrait } : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

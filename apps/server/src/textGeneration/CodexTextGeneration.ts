@@ -49,6 +49,45 @@ const CODEX_NO_PLUGIN_ARGS = [
   "--config",
   "features.apps=false",
 ] as const;
+// A read-only sandbox still permits commands, browsing and delegation.
+const BOT_DISABLED_FEATURES = [
+  "shell_tool",
+  "unified_exec",
+  "js_repl",
+  "code_mode",
+  "view_image",
+  "image_generation",
+  "browser_use",
+  "computer_use",
+  "web_search",
+  "web_search_cached",
+  "web_search_request",
+  "multi_agent",
+  "multi_agent_v2",
+  "collab",
+  "goals",
+  "send_message_to_user_async",
+  "default_mode_request_user_input",
+  "sleep_tool",
+  "tool_suggest",
+  "memories",
+  "memory_tool",
+  "skill_search",
+  "request_permissions_tool",
+] as const;
+const BOT_NO_TOOL_ARGS = [
+  ...BOT_DISABLED_FEATURES.flatMap((feature) => ["--config", `features.${feature}=false`]),
+  "--config",
+  "agents.enabled=false",
+  "--config",
+  "tools.update_plan.enabled=false",
+  "--config",
+  "project_doc_max_bytes=0",
+  "--config",
+  'web_search="disabled"',
+  "--config",
+  'approval_policy="never"',
+];
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
@@ -70,6 +109,7 @@ const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknow
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
 const CODEX_THREAD_SOURCE = {
+  generateBotTrait: "bot_trait",
   generateThreadTitle: "thread_title",
   generateCommitMessage: "commit_message",
   generatePrContent: "pr_content",
@@ -295,6 +335,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const snapshot = yield* getSnapshot;
       const models = snapshot.models;
       const requestedModel = modelSelection.model;
+      const botTrait = operation === "generateBotTrait";
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
       const requestedFamily = codexModelFamily(requestedModel);
@@ -305,12 +346,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           (entry) => entry.slug === requestedModel,
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
-      const model =
-        matchedModel ??
-        listed.find((candidate) => candidate.isDefault)?.slug ??
-        listed.find((candidate) => !candidate.isLegacy)?.slug ??
-        listed[0]?.slug ??
-        requestedModel;
+      const model = botTrait
+        ? requestedModel
+        : (matchedModel ??
+          listed.find((candidate) => candidate.isDefault)?.slug ??
+          listed.find((candidate) => !candidate.isLegacy)?.slug ??
+          listed[0]?.slug ??
+          requestedModel);
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
@@ -341,7 +383,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
-      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      const execLaunchArgs = codexExecLaunchArgs(
+        launchArgs,
+        botTrait ? BOT_DISABLED_FEATURES : undefined,
+      );
       // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
       // before Codex 0.161. Probe the executable because discovery may predate a CLI replacement.
       // Unknown versions leave the key unset.
@@ -382,6 +427,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "features.codex_hooks=false",
           "--config",
           "features.hooks=false",
+          ...(botTrait ? BOT_NO_TOOL_ARGS : []),
           ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
@@ -485,5 +531,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
   return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
     enforcesOutputSchema: true,
+    supportsBotTraits: true,
   });
 });

@@ -126,6 +126,30 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect("generates a bot trait without tools or a persistent session", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { trait: null, replaces: null } }),
+        argsMustContain: `--model ${SYNTHETIC_CLAUDE_STANDARD_MODEL}`,
+        stdinMustContain: "Private Home messages",
+        cwdMustNotBe: process.cwd(),
+      },
+      (generation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const result = yield* generation.generateBotTrait!({
+            cwd: yield* fs.makeTempDirectoryScoped(),
+            prompt: "Private Home messages",
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("claudeAgent"),
+              SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            ),
+          });
+          expect(result).toEqual({ trait: null, replaces: null });
+        }),
+    ),
+  );
+
   it.effect("gives a review guide the user's settings without their pre-approved tools", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

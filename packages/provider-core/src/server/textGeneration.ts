@@ -121,7 +121,23 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface BotTraitGenerationInput {
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+}
+
+export interface BotTraitGenerationResult {
+  readonly trait: string | null;
+  readonly replaces: number | null;
+}
+
 export interface ProviderTextGeneration {
+  /** Only for adapters that can run without tools or model substitution. */
+  readonly generateBotTrait?: (
+    input: BotTraitGenerationInput,
+  ) => Effect.Effect<BotTraitGenerationResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

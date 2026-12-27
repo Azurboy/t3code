@@ -12,7 +12,9 @@ import {
   botProfilesPatch,
   botTemplates,
   removeBot,
+  removeBotGrowthTrait,
   saveBot,
+  setBotGrowthEnabled,
   type BotDraft,
 } from "@t3tools/client-runtime/bots";
 import { BOT_LIMITS, type BotProfile } from "@t3tools/contracts/bots";
@@ -31,6 +33,10 @@ import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { Sheet } from "../../components/ui/Sheet";
+import { IconButton } from "../../components/ui/IconButton";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -59,6 +65,10 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
   const supportsPhotos = useAtomValue(
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.botAvatarImages === true,
+  );
+  const supportsGrowth = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.botGrowth === true,
   );
   const [homeId, setHomeId] = useState<string | null>(props.homeId ?? null);
   const homeBot = hasChats && homeId ? profiles.find((bot) => bot.id === homeId) : null;
@@ -93,6 +103,7 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
   const [error, setError] = useState<string | null>(null);
   const editing = editor?.existing;
   const problem = editor ? botDraftError(profiles, editor.draft, editing) : null;
+  const growthDisabled = busy || !writable || problem === "conflict";
   const unsupportedPhoto = Boolean(editor?.draft.avatarImage && !supportsPhotos);
   const warning = modelUnavailable
     ? m(msg("Model unavailable"))
@@ -109,19 +120,16 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
     setError(null);
     setEditor(existing ? { draft, existing } : { draft });
   };
-  const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
+  const changeDraft = (change: (draft: BotDraft) => BotDraft) => {
     setError(null);
-    setEditor(
-      (current) =>
-        current && {
-          ...current,
-          draft: {
-            ...current.draft,
-            [field]: value,
-            ...(field === "avatar" ? { avatarImage: null } : {}),
-          },
-        },
-    );
+    setEditor((current) => current && { ...current, draft: change(current.draft) });
+  };
+  const update = <Key extends keyof BotDraft>(field: Key, value: BotDraft[Key]) => {
+    changeDraft((draft) => ({
+      ...draft,
+      [field]: value,
+      ...(field === "avatar" ? { avatarImage: null } : {}),
+    }));
   };
   const projects = useProjects();
   const scratchRoot = useAtomValue(
@@ -321,6 +329,39 @@ export function ComposerBotsSheet(props: BotsSheetProps) {
             <Text className="text-sm text-foreground-muted">
               {m(msg("Unmarked rules apply across projects. Never include secrets."))}
             </Text>
+            {supportsGrowth ? (
+              <ListSection separated>
+                <ListToggleRow
+                  label={m(msg("Personality growth"))}
+                  description={m(
+                    msg(
+                      "About every 3 days, the Home chat model reviews new messages in that chat. Project chats are excluded. This may use your quota. Turn off to stop learning and using saved habits.",
+                    ),
+                  )}
+                  value={editor.draft.growth?.enabled ?? false}
+                  disabled={growthDisabled}
+                  onValueChange={(enabled) =>
+                    changeDraft((draft) => setBotGrowthEnabled(draft, enabled))
+                  }
+                />
+                {editor.draft.growth?.traits.map(({ date, text }, index) => (
+                  <ListRowLayout
+                    key={date + text}
+                    label={date}
+                    description={text}
+                    accessory={
+                      <IconButton
+                        icon="trash"
+                        accessibilityLabel={m(msg`Remove habit ${{ habit: text }}`)}
+                        tintColorClassName="accent-foreground-muted"
+                        disabled={growthDisabled}
+                        onPress={() => changeDraft((draft) => removeBotGrowthTrait(draft, index))}
+                      />
+                    }
+                  />
+                ))}
+              </ListSection>
+            ) : null}
             {error || warning ? (
               <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
                 {error ?? warning}

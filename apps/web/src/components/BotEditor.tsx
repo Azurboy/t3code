@@ -9,7 +9,9 @@ import {
   botProfilesPatch,
   botTemplates,
   removeBot,
+  removeBotGrowthTrait,
   saveBot,
+  setBotGrowthEnabled,
 } from "@t3tools/client-runtime/bots";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -37,6 +39,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
 // Use the same machine labels as Settings. Keep the distinguishing part visible in a narrow sidebar.
@@ -86,6 +89,10 @@ export function BotEditor({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.botModelDefaults === true,
   );
+  const supportsGrowth = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.botGrowth === true,
+  );
   const [loadingPhoto, setLoadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -94,6 +101,7 @@ export function BotEditor({
   const memoryInput = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const error = botDraftError(profiles ?? [], deleting ? botDraft(bot) : draft, bot);
+  const growthDisabled = saving || !canEdit || !profiles || error === "conflict";
   const problem =
     profiles == null || !canEdit
       ? gt`Can't edit bots on this machine.`
@@ -309,6 +317,52 @@ export function BotEditor({
                         </T>
                       </p>
                     </div>
+                    {supportsGrowth ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor={id + "-growth"}>
+                            <T>Personality growth</T>
+                          </Label>
+                          <Switch
+                            id={id + "-growth"}
+                            aria-describedby={id + "-growth-help"}
+                            disabled={growthDisabled}
+                            checked={draft.growth?.enabled ?? false}
+                            onCheckedChange={(enabled) =>
+                              setDraft((current) => setBotGrowthEnabled(current, enabled))
+                            }
+                          />
+                        </div>
+                        <p id={id + "-growth-help"} className="text-xs text-muted-foreground">
+                          <T>
+                            About every 3 days, the Home chat model reviews new messages in that
+                            chat. Project chats are excluded. This may use your quota. Turn off to
+                            stop learning and using saved habits.
+                          </T>
+                        </p>
+                        {draft.growth?.traits.map(({ date, text }, index) => (
+                          <div key={date + text} className="flex items-center gap-2 py-1">
+                            <div className="min-w-0 flex-1">
+                              <time dateTime={date} className="text-xs text-muted-foreground">
+                                {date}
+                              </time>
+                              <p className="text-sm whitespace-pre-wrap wrap-anywhere">{text}</p>
+                            </div>
+                            <Button
+                              variant="ghost-muted"
+                              size="icon-sm"
+                              aria-label={gt`Remove habit ${{ habit: text }}`}
+                              disabled={growthDisabled}
+                              onClick={() =>
+                                setDraft((current) => removeBotGrowthTrait(current, index))
+                              }
+                            >
+                              <Trash2Icon aria-hidden />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 </details>
               </>

@@ -96,5 +96,6 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
   return TextGenerationOperations.fromRunner(
     "CopilotTextGeneration",
     TextGenerationOperations.withoutInvestigation("GitHub Copilot", run),
+    { supportsBotTraits: true },
   );
 });

@@ -64,6 +64,7 @@ const makeRecordingTextGeneration = (
     options.investigatesCheckout === false
       ? TextGenerationOperations.withoutInvestigation("Test", runner)
       : runner,
+    { supportsBotTraits: true },
   );
 };
 
@@ -176,7 +177,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
           calls,
-          JSON.stringify({ title: "Generated title" }),
+          JSON.stringify({ title: "Generated title", trait: null, replaces: null }),
         ),
       };
     });
@@ -215,6 +216,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
+    // The same unusable selection that routes a title to a fallback must keep Home text private.
+    const trait = yield* service.generateBotTrait!({
+      cwd: "/tmp",
+      modelSelection: selection,
+      prompt: "Private Home messages",
+    }).pipe(Effect.exit);
+    if (primaryState === "ready") {
+      expect(trait).toEqual(Exit.succeed({ trait: null, replaces: null }));
+      expect(calls.splice(0)).toEqual([selection]);
+    } else {
+      expect(Exit.isFailure(trait)).toBe(true);
+      expect(calls).toEqual([]);
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",

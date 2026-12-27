@@ -380,7 +380,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
       ),
     );
+  const generateBotTrait = nativeGeneration.generateBotTrait;
   const textGeneration: ProviderInstance["textGeneration"] = {
+    ...(generateBotTrait
+      ? { generateBotTrait: (value) => protect("generateBotTrait", generateBotTrait(value)) }
+      : {}),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

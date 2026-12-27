@@ -207,6 +207,17 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      generateBotTrait: (input) =>
+        Effect.flatMap(resolve("generateBotTrait"), (service) =>
+          service.generateBotTrait
+            ? service.generateBotTrait(input)
+            : Effect.fail(
+                new TextGenerationError({
+                  operation: "generateBotTrait",
+                  detail: `${options.driver} cannot generate bot traits without tools.`,
+                }),
+              ),
+        ),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),

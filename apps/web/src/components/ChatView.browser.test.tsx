@@ -1933,6 +1933,52 @@ it("bot defaults retain a missing model until the user resets it from a phone", 
   expect(edits[0]?.botProfiles?.[0]?.defaultModelSelection).toBeNull();
 });
 
+it("bot growth edits keep other habits, take effect on save and can be cancelled on a phone", async () => {
+  await using _view = await botViewport(390, 844);
+  const first = { date: "2026-12-20", text: "Lead with the decision." };
+  const second = { date: "2026-12-23", text: "Flag weak evidence." };
+  const reviewer = { ...homeReviewer, growth: { enabled: true, traits: [first, second] } };
+  using _fake = installFakeEnvironment([threadWithHistory("bot-growth", 1)], {
+    settings: { botProfiles: [reviewer] },
+    botChats: true,
+    configureHost: (_id, config) => ({ ...config, botGrowth: true }),
+  });
+  const edits: ServerSettingsPatch[] = [];
+  using _settings = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) => {
+      edits.push(patch);
+      return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, botProfiles: patch.botProfiles ?? [] });
+    },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/bot-growth`);
+  await page.getByRole("button", { name: "Toggle main sidebar", exact: true }).first().click();
+  const edit = page.getByRole("button", { name: "Edit Reviewer", exact: true });
+  const toggle = page.getByRole("switch", { name: "Personality growth" });
+  const remove = page.getByRole("button", { name: `Remove habit ${first.text}` });
+  await edit.click();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.element(page.getByText(first.date)).toBeVisible();
+  await expect.element(page.getByText(first.text)).toBeVisible();
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await remove.click();
+  await expect.element(page.getByText(first.text)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit.click();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await remove.click();
+  await toggle.click();
+  await expect.element(page.getByText(second.text)).toBeVisible();
+  expect(edits).toHaveLength(0);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await vi.waitFor(() => expect(edits).toHaveLength(1));
+  expect(edits[0]?.botProfiles?.[0]).toMatchObject({
+    growth: { enabled: false, traits: [second] },
+    memory: homeReviewer.memory,
+  });
+});
+
 it("bot choices are explicit, scoped to one send and don't copy the profile into chat", async () => {
   await using _viewport = await botViewport();
   const writer = { ...homeReviewer, id: "writer", name: "Writer" };
@@ -1959,6 +2005,9 @@ it("bot choices are explicit, scoped to one send and don't copy the profile into
   await page.getByRole("button", { name: "🎨", exact: true }).click();
   await page.getByRole("button", { name: "Independent reviewer" }).click();
   await page.getByText("Skills and memory", { exact: true }).click();
+  await expect
+    .element(page.getByRole("switch", { name: "Personality growth" }))
+    .not.toBeInTheDocument();
   await page.getByLabelText("Skills", { exact: true }).fill("verification, data-analysis");
   await page
     .getByLabelText("Bot memory", { exact: true })
@@ -2437,6 +2486,7 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
             botChats: true,
             botAvatarImages: true,
             botModelDefaults: true,
+            botGrowth: true,
             providers: config.providers.map((provider) => ({
               ...provider,
               models: provider.models.map((model) => ({
@@ -2501,6 +2551,10 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
   await page.getByRole("button", { name: "Default agent", exact: true }).click();
   await userEvent.type(page.getByPlaceholder("Search models..."), "Remote GPT-5.5");
   await userEvent.keyboard("{Enter}");
+  await page.getByText("Skills and memory", { exact: true }).click();
+  const growth = page.getByRole("switch", { name: "Personality growth" });
+  await expect.element(growth).toHaveAttribute("aria-checked", "false");
+  await growth.click();
   await page.getByLabelText("Name", { exact: true }).fill("Designer");
   await page.getByRole("button", { name: "Create bot" }).click();
   await vi.waitFor(() => expect(edits).toHaveLength(1));
@@ -2511,6 +2565,7 @@ it("bot creation on an empty remote host keeps the local conversation open", asy
         {
           name: "Designer",
           avatarImage: preview.src,
+          growth: { enabled: true, traits: [] },
           defaultModelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "remote-gpt-5.5" },
         },
       ],

@@ -1,6 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_LIMITS,
+  type BotGrowth,
   type BotProfile,
   type BotSelection,
   isBotAvatarImage,
@@ -272,6 +273,7 @@ export interface BotDraft {
   avatar: string;
   avatarImage?: string | null;
   defaultModelSelection?: ModelSelection | null;
+  growth?: BotGrowth;
   prompt: string;
   skills: string;
   memory: string;
@@ -283,9 +285,22 @@ export function botDraft(bot?: BotProfile): BotDraft {
     avatar: bot?.avatar ?? DEFAULT_BOT_AVATAR,
     ...(bot?.avatarImage ? { avatarImage: bot.avatarImage } : {}),
     ...(bot?.defaultModelSelection ? { defaultModelSelection: bot.defaultModelSelection } : {}),
+    ...(bot?.growth ? { growth: bot.growth } : {}),
     prompt: bot?.prompt ?? "",
     skills: bot?.skills.join(", ") ?? "",
     memory: bot?.memory ?? "",
+  };
+}
+
+export function setBotGrowthEnabled(draft: BotDraft, enabled: boolean): BotDraft {
+  return { ...draft, growth: { ...draft.growth, enabled, traits: draft.growth?.traits ?? [] } };
+}
+
+export function removeBotGrowthTrait(draft: BotDraft, index: number): BotDraft {
+  if (!draft.growth?.traits[index]) return draft;
+  return {
+    ...draft,
+    growth: { ...draft.growth, traits: draft.growth.traits.filter((_, i) => i !== index) },
   };
 }
 
@@ -382,6 +397,7 @@ export function saveBot(
   const error = botDraftError(profiles, draft, existing);
   if (error) throw new Error(error);
   const avatarImage = draft.avatarImage === undefined ? existing?.avatarImage : draft.avatarImage;
+  const growth = draft.growth ?? existing?.growth;
   const defaultModelSelection =
     draft.defaultModelSelection === undefined
       ? existing?.defaultModelSelection
@@ -398,6 +414,7 @@ export function saveBot(
     prompt: draft.prompt.trim(),
     memory: draft.memory.trim(),
     skills: skillNames(draft.skills),
+    ...(growth ? { growth } : {}),
   };
   return existing ? profiles.map((item) => (item.id === bot.id ? bot : item)) : [...profiles, bot];
 }
