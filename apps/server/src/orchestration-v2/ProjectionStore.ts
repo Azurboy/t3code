@@ -135,6 +135,11 @@ import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFol
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
+  type BotExperienceQuery,
+  type BotExperienceResult,
+  selectBotExperiences,
+} from "./BotExperienceStore.ts";
+import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
@@ -1023,6 +1028,9 @@ export interface ProjectionStoreV2Shape {
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly findBotHome: (botId: string) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
+  readonly readBotExperiences: (
+    input: BotExperienceQuery,
+  ) => Effect.Effect<BotExperienceResult, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -14717,6 +14725,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return home === undefined ? null : ThreadId.make(home.thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    const readBotExperiences = (input: BotExperienceQuery) =>
+      selectBotExperiences(sql, input).pipe(Effect.mapError(shellSnapshotReadError));
+
     const findWelcomeThreadId = Effect.fn("ProjectionStore.findWelcomeThreadId")(function* (
       projectId: ProjectId,
     ) {
@@ -15144,6 +15155,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       findBotHome: readOnReader(findBotHome),
+      readBotExperiences: readOnReader(readBotExperiences),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

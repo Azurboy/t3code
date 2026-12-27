@@ -49,6 +49,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { makeBotMemory } from "../bots/BotMemory.ts";
+import { homeRecallPrompt } from "../bots/BotRecall.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { isBotOwnerInput } from "./BotGrowthConversation.ts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -509,6 +514,11 @@ export const layer: Layer.Layer<
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const folders = Option.getOrUndefined(yield* Effect.serviceOption(ManagedProjectFolders));
+    const spawner = Option.getOrUndefined(
+      yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
+    );
+    const readNotes = makeBotMemory((yield* ServerConfig.ServerConfig).stateDir);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -1416,7 +1426,40 @@ export const layer: Layer.Layer<
             resolveProjectSettings(settings, thread.projectId).settings,
             thread.toolOverrides,
           );
-          botPrompt = (text) => botTaskPrompt(bot, text, thread.projectId, tools.disabledSkills);
+          let recall: string | undefined;
+          if (
+            direct &&
+            chat.kind === "home" &&
+            isBotOwnerInput(originalMessage, bot.id) &&
+            folders &&
+            (yield* folders.isScratchProject(thread.projectId))
+          ) {
+            const recent = yield* projectionStore
+              .readBotExperiences({ botId: bot.id, homeThreadId: thread.id })
+              .pipe(
+                Effect.timeout("500 millis"),
+                Effect.orElseSucceed(() => null),
+              );
+            if (recent?.allowed) {
+              const notes =
+                spawner && !tools.disabledSkills.includes("obelisk")
+                  ? yield* readNotes(bot.id, originalMessage).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, path),
+                      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                    )
+                  : { notes: [], status: "Private notes unavailable. No change confirmed." };
+              recall = homeRecallPrompt(recent.entries, notes);
+            }
+          }
+          botPrompt = (text) => {
+            const prompt = botTaskPrompt(bot, text, thread.projectId, tools.disabledSkills, recall);
+            return recall &&
+              expandAssistantCitationsForProvider(prompt).length >
+                PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+              ? botTaskPrompt(bot, text, thread.projectId, tools.disabledSkills)
+              : prompt;
+          };
         }
       }
       const providerMessage =

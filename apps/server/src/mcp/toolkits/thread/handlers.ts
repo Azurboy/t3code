@@ -34,6 +34,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import { denyHistory, searchBotHistory } from "../../../bots/BotHistory.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
@@ -228,9 +229,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
-        .pipe(Effect.mapError(unavailable));
+      const { botHistory, ...request } = input;
+      const matches = botHistory
+        ? caller?.bot?.kind === "home" &&
+          caller.activeRunId &&
+          !scope.client &&
+          scope.thread?.threadId === caller.id &&
+          !scope.thread.subagent
+          ? yield* searchBotHistory({
+              ...request,
+              homeThreadId: caller.id,
+              botId: caller.bot.id,
+              runId: caller.activeRunId,
+            })
+          : yield* denyHistory()
+        : (yield* threadSearch
+            .searchThreads({ ...request, projectId: request.projectId ?? caller?.projectId })
+            .pipe(Effect.mapError(unavailable))).matches;
       return {
         currentThreadId: scope.thread?.threadId ?? null,
         matches: matches.map((match) => ({

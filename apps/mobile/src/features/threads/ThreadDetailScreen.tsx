@@ -263,7 +263,9 @@ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
-import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { isBotActivityHome } from "@t3tools/client-runtime/bot-chats";
+import { BotRecentActivity } from "./BotRecentActivity";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -586,6 +588,14 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
+  const activityHome =
+    props.canOperateThread &&
+    props.serverConfig?.botChats === true &&
+    isBotActivityHome(props.selectedThread) &&
+    props.serverConfig.settings.botProfiles?.some((bot) => bot.id === props.selectedThread.bot?.id)
+      ? props.selectedThreadDetailRef
+      : null;
+  const homeShare = useThreadGuestShare(activityHome);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
   const devicePreviewCount = useThreadDevicePreviewCount({
@@ -2118,6 +2128,7 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
                     />
+                    {activityHome && !homeShare ? <BotRecentActivity home={activityHome} /> : null}
                     {props.sideChats?.length ? (
                       <ThreadSideChatsRow
                         sideChats={props.sideChats}

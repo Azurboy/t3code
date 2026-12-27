@@ -38,6 +38,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
 import { yieldToHostTimer } from "../platform/hostYield.ts";
+import { botActivitySignal } from "../botChats.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -113,10 +114,10 @@ const lookUpThreads = Effect.fn("orchestration.lookUpThreads")(function* (input:
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
   options: {
-    /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive on any removal. */
+    /** Re-checks titles and archives on removal, and a Bot's recent activity when its work changes. */
     readonly shellState?: (
       environmentId: EnvironmentId,
-    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
+    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt" | "snapshot">>;
     /** Runs on each turn-range and full-thread diff the server answers. */
     readonly onCheckpointDiffAnswer?: QueryAnswerHandler<
       { readonly ignoreWhitespace?: boolean },
@@ -291,6 +292,15 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     threadSearch: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-search",
       tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      refreshTrigger: ({ environmentId, input }) => {
+        const homeId = input.botHomeThreadId;
+        if (!homeId || !shellState) return undefined;
+        const state = shellState(environmentId);
+        return Atom.make((get) => {
+          const snapshot = Option.getOrUndefined(get(state).snapshot);
+          return snapshot ? botActivitySignal(snapshot.threads, homeId) : "";
+        });
+      },
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

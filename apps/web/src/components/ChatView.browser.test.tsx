@@ -85,6 +85,7 @@ import {
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
+  replaceFakeThreads,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -2162,6 +2163,72 @@ it("bot home opens the existing chat and navigates its items without mixing bots
     expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/plan`),
   );
   await expect.element(sheet).not.toBeInTheDocument();
+});
+
+it("bot home links directly to a completed mention and folds older activity on a phone", async () => {
+  const completedAt = "2026-03-17T19:15:00.000Z";
+  vi.setSystemTime(completedAt);
+  await using _viewport = await botViewport(390, 844);
+  const home = {
+    ...threadWithHistory("reviewer-home", 1),
+    bot: { id: homeReviewer.id, kind: "home" as const },
+  };
+  const task = {
+    ...threadWithHistory("settled-mention", 1),
+    bot: { id: homeReviewer.id, kind: "task" as const },
+  };
+  const chat = {
+    ...threadWithHistory("reviewer-chat", 1),
+    bot: { id: homeReviewer.id, kind: "chat" as const },
+  };
+  using _environment = installFakeEnvironment([home, { ...task, status: "running" }, chat], {
+    botChats: true,
+    settings: { botProfiles: [homeReviewer] },
+  });
+  const recent = {
+    projectId: PROJECT_ID,
+    kind: "task",
+    threadId: task.id,
+    title: "Review homepage",
+    question: "Check the navigation",
+    answer: "Navigation approved",
+    updatedAt: completedAt,
+    status: "completed",
+  };
+  const earlier = {
+    ...recent,
+    threadId: chat.id,
+    kind: "chat",
+    title: "Earlier chat",
+    answer: "Previously",
+  };
+  let completed = false;
+  const search = vi.fn(() =>
+    Effect.succeed({
+      matches: [],
+      botRecent: completed ? [recent, earlier] : [earlier],
+    }),
+  );
+  using _search = answerRpc(ORCHESTRATION_V2_WS_METHODS.searchThreads, search);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${home.id}`);
+  const activity = page.getByRole("group", { name: "Activity", exact: true });
+  await expect.element(activity.getByText("Earlier chat")).toBeVisible();
+  completed = true;
+  replaceFakeThreads([home, { ...task, olderSettled: true }, chat]);
+  await expect.element(activity.getByText(recent.answer)).toBeVisible();
+  expect(search).toHaveBeenCalledWith(
+    expect.objectContaining({ query: "bot:recent", botHomeThreadId: home.id }),
+    ENVIRONMENT_ID,
+  );
+  await expect.element(activity.getByText("Earlier chat")).not.toBeInTheDocument();
+  await activity.getByRole("button", { name: /Activity/ }).click();
+  await expect.element(activity.getByText("Earlier chat")).toBeVisible();
+  await activity.getByText(recent.title).click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${task.id}`),
+  );
+  await expect.element(activity).not.toBeInTheDocument();
+  await expect.element(page.getByText("settled-mention: question 0").first()).toBeVisible();
 });
 
 it("bot home resumes unsent text and a separate chat launches with its own identity", async () => {

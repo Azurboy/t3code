@@ -1,5 +1,6 @@
 import { botProjectLabels } from "@t3tools/client-runtime/bots";
-import { botChats } from "@t3tools/client-runtime/bot-chats";
+import { useAtomValue } from "@effect/atom-react";
+import { botChats, botActivityRequest, recentBotActivity } from "@t3tools/client-runtime/bot-chats";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
@@ -8,7 +9,8 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { BotProfile, ThreadBot } from "@t3tools/contracts/bots";
-import { useNavigate } from "@tanstack/react-router";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
@@ -25,8 +27,10 @@ import { useState } from "react";
 
 import { type BotChatDraft, type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useEnvironmentScope } from "~/state/session";
+import { orchestrationEnvironment } from "~/state/orchestration";
 import { BotAvatar } from "../BotAvatar";
 import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
 import { toastManager } from "../ui/toast";
@@ -216,6 +220,57 @@ export function BotChatBar({
           </SheetPopup>
         </Sheet>
       ) : null}
+    </div>
+  );
+}
+
+export function BotRecentActivity({ home }: { home: ScopedThreadRef }) {
+  const gt = useGT();
+  const response = useAtomValue(orchestrationEnvironment.threadSearch(botActivityRequest(home)));
+  const minute = useNowMinute();
+  const [expanded, setExpanded] = useState(false);
+  const activity = recentBotActivity(response, home.threadId, Date.parse(`${minute}:00Z`));
+  if (activity.length === 0) return null;
+  const label = gt`Activity`;
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex shrink-0 items-start gap-2 border-b border-border/60 px-3 py-1 text-xs sm:px-5"
+    >
+      {activity.length > 1 ? (
+        <Button
+          variant="ghost-muted"
+          size="compact"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {label}
+          <span className="tabular-nums">{activity.length}</span>
+          <ChevronDownIcon aria-hidden className={expanded ? "rotate-180" : undefined} />
+        </Button>
+      ) : (
+        <span className="flex h-7 shrink-0 items-center gap-1 text-muted-foreground">
+          <Clock3Icon aria-hidden className="size-3.5" />
+          {label}
+        </span>
+      )}
+      <div className="max-h-44 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+        {(expanded ? activity : activity.slice(0, 1)).map((row) => (
+          <Link
+            key={row.threadId}
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams(scopeThreadRef(home.environmentId, row.threadId))}
+            title={row.question}
+            className="flex h-7 items-center gap-2 rounded-md px-1.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <bdi className="max-w-1/2 truncate">{row.title || row.question}</bdi>
+            {row.answer ? (
+              <bdi className="min-w-0 flex-1 truncate text-muted-foreground">{row.answer}</bdi>
+            ) : null}
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }

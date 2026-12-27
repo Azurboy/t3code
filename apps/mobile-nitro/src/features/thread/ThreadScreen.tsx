@@ -187,6 +187,8 @@ import {
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
+import { isBotActivityHome } from "@t3tools/client-runtime/bot-chats";
+import { BotRecentActivity } from "./BotRecentActivity.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
@@ -501,6 +503,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
+  const homeBotId = shell && isBotActivityHome(shell) ? shell.bot?.id : undefined;
+  const showBotActivity = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    Boolean(
+      homeBotId &&
+      config?.botChats &&
+      config.settings.botProfiles?.some((bot) => bot.id === homeBotId),
+    ),
+  );
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
@@ -1308,6 +1318,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
+        {showBotActivity && canOperate && guestShare === null ? (
+          <BotRecentActivity home={threadRef} />
+        ) : null}
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
@@ -1354,6 +1367,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       openThreadReview,
       runControls.queuedCount,
       shell,
+      showBotActivity,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,

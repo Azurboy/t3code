@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { isBotActivityHome } from "@t3tools/client-runtime/bot-chats";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -108,7 +109,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { BotAvatar } from "./BotAvatar";
-import { BotChatBar, BotDraftWorkspace, BotItems } from "./chat/BotChat";
+import { BotChatBar, BotDraftWorkspace, BotItems, BotRecentActivity } from "./chat/BotChat";
 import { botChatDefaultModel, botModelAvailable } from "@t3tools/client-runtime/bots";
 import { BOT_MODEL_UNAVAILABLE, useBotBanner } from "./chat/botSelection";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -4323,6 +4324,17 @@ export default function ChatView(props: ChatViewProps) {
             expanded={botItemsExpanded}
             onToggle={() => setBotItemsExpanded(!botItemsExpanded)}
           />
+        ) : null}
+        {canOperateThread &&
+        botChat?.bot.kind === "home" &&
+        botProfile &&
+        !isLocalDraftThread &&
+        activeThreadRef &&
+        activeThreadShell &&
+        isBotActivityHome(activeThreadShell) &&
+        serverProjection &&
+        !serverProjection.thread.guestShare ? (
+          <BotRecentActivity key={activeThreadKey} home={activeThreadRef} />
         ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas

@@ -61,7 +61,10 @@ function isIdleHome(shell: OrchestrationV2ThreadShell, botId: string): boolean {
 }
 
 // An @mention delegates just this turn, even when the recipient is the Home Bot itself.
-function isOwnerInput(message: OrchestrationV2ConversationMessage, botId: string): boolean {
+export function isBotOwnerInput(
+  message: OrchestrationV2ConversationMessage,
+  botId: string,
+): boolean {
   const context = message.context;
   return (
     message.role === "user" &&
@@ -109,7 +112,7 @@ function plainMessage(
   )
     return null;
   if (item.type === "user_message") {
-    if (!isOwnerInput(message, botId)) return null;
+    if (!isBotOwnerInput(message, botId)) return null;
   } else if (
     item.streaming ||
     (item.phase !== undefined && item.phase !== "final_answer") ||

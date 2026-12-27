@@ -4801,6 +4801,8 @@ export type OrchestrationV2GetWorktreeThreadIdsInput =
  */
 export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   ...OrchestrationSearchThreadsInput.fields,
+  /** With query "bot:recent", request this Home's own recent activity only. */
+  botHomeThreadId: Schema.optionalKey(ThreadId),
   olderSettledBefore: Schema.optionalKey(IsoDateTime),
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** The client's name for this environment, which its own ranking also matches. */
@@ -4812,6 +4814,20 @@ export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThre
 
 export const OrchestrationV2SearchThreadsResult = Schema.Struct({
   ...OrchestrationSearchThreadsResult.fields,
+  botRecent: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        projectId: ProjectId,
+        kind: Schema.Literals(["chat", "task"]),
+        title: Schema.String,
+        question: Schema.String,
+        answer: Schema.String,
+        updatedAt: IsoDateTime,
+        status: Schema.String,
+      }),
+    ),
+  ),
   snapshotSequence: Schema.optionalKey(NonNegativeInt),
   threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
 });

@@ -222,6 +222,7 @@ import {
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import {
   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreV2,
   ProjectionStoreThreadNotFoundError,
 } from "./orchestration-v2/ProjectionStore.ts";
 import {
@@ -3450,6 +3451,7 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const botProjections = yield* ProjectionStoreV2;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -3771,23 +3773,46 @@ const layerWsRpc = (
               ),
             ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
-            ThreadSearch.searchThreadsWithOlderSettledRows({
-              request: input,
-              search: threadSearch.search,
-              searchOlderSettled: threadSearch.searchOlderSettled,
-              sql,
-              readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
-              latestSequence: applicationEvents.latestApplicationSequence,
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationSearchThreadsError({
-                    message: "Failed to search threads",
-                    cause,
-                  }),
-              ),
-            ),
+            input.botHomeThreadId !== undefined
+              ? authorizeEffect(
+                  AuthOrchestrationOperateScope,
+                  Effect.gen(function* () {
+                    const id = input.botHomeThreadId;
+                    const empty = { matches: [], botRecent: [] };
+                    if (!id || input.query !== "bot:recent") return empty;
+                    const home = yield* threadManagement.getThreadShell(id);
+                    if (
+                      home?.bot?.kind !== "home" ||
+                      !(yield* managedFolders.isScratchProject(home.projectId))
+                    )
+                      return empty;
+                    const botId = home.bot.id;
+                    const profiles = (yield* serverSettings.getSettings).botProfiles;
+                    if (!profiles?.some((profile) => profile.id === botId)) return empty;
+                    const result = yield* botProjections.readBotExperiences({
+                      botId,
+                      homeThreadId: id,
+                    });
+                    return { matches: [], botRecent: result.allowed ? result.entries : [] };
+                  }).pipe(Effect.orElseSucceed(() => ({ matches: [], botRecent: [] }))),
+                )
+              : ThreadSearch.searchThreadsWithOlderSettledRows({
+                  request: input,
+                  search: threadSearch.search,
+                  searchOlderSettled: threadSearch.searchOlderSettled,
+                  sql,
+                  readThreads: (threadIds) =>
+                    threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                  latestSequence: applicationEvents.latestApplicationSequence,
+                }).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestrationSearchThreadsError({
+                        message: "Failed to search threads",
+                        cause,
+                      }),
+                  ),
+                ),
           [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
             getOrchestrationV2ArchivedShellSnapshot(input),
           [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>

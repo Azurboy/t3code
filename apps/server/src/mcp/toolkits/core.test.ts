@@ -30,6 +30,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
@@ -237,6 +238,45 @@ it.effect("checks capability through the production registration", () =>
       layerThreadServer({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
     ),
   ),
+);
+
+it.effect(
+  "keeps ordinary thread search available but never falls back to it for Bot history outside Home",
+  () => {
+    const caller = McpToolAccessTestkit.liveThreadShell(threadId);
+    const target = McpToolAccessTestkit.liveThreadShell(ThreadId.make("pelican-notes"), {
+      activeRunId: null,
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (${caller.projectId}, 'Core', '/tmp/core', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`;
+      const server = yield* McpServer.McpServer;
+      const search = (args: { botHistory?: boolean }) =>
+        server
+          .callTool({ name: "t3_thread_search", arguments: { query: "pelican", ...args } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const ordinary = yield* search({});
+      expect(ordinary.isError).toBe(false);
+      expect(ordinary.structuredContent).toMatchObject({
+        currentThreadId: threadId,
+        matches: [{ threadId: target.id, projectId: caller.projectId, source: "title" }],
+      });
+      const restricted = yield* search({ botHistory: true });
+      expect(declaredFailure(restricted)).toMatchObject({ code: "capability_denied" });
+      expect(restricted.structuredContent).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(layerCoreSupport({ seedThreads: [caller, target] })),
+        ),
+      ),
+    );
+  },
 );
 
 it("bounds public command rejections and redacts internal dispatch causes", () => {
