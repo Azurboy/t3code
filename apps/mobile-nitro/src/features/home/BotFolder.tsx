@@ -116,7 +116,12 @@ export function BotFolder(
           />
         </View>
       ) : props.expanded ? (
-        <BotHistory environmentId={environmentId} botId={botId} sidebarPane={props.sidebarPane} />
+        <BotHistory
+          environmentId={environmentId}
+          botId={botId}
+          sidebarPane={props.sidebarPane}
+          scratchRoot={config.scratchWorkspaceRoot}
+        />
       ) : null}
     </View>
   );
@@ -126,12 +131,16 @@ function BotHistory({
   environmentId,
   botId,
   sidebarPane,
-}: BotTarget & { readonly sidebarPane: boolean }) {
+  scratchRoot,
+}: BotTarget & { readonly sidebarPane: boolean; readonly scratchRoot: string | null | undefined }) {
   const m = useMessages();
   const [all, setAll] = useState(false);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const projectNames = botProjectLabels(projects.filter((p) => p.environmentId === environmentId));
+  const projectNames = botProjectLabels(
+    projects.filter((p) => p.environmentId === environmentId),
+    { root: scratchRoot, label: m(msg("No project")) },
+  );
   const { home, chats } = botChats(
     threads.filter((t) => t.environmentId === environmentId),
     botId,

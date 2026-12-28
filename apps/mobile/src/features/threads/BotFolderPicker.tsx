@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   availableBotWorkspaces,
   matchBotWorkspaces,
+  matchesBotNoProject,
   resolveBotFolderPath,
 } from "@t3tools/client-runtime/bots";
 import {
@@ -54,6 +55,7 @@ export function BotFolderPicker(
   const { presentation } = useEnvironmentPresentation(environmentId);
   const projects = useProjects();
   const create = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
   const canAdd = permitted && canCreateProjectInEnvironment(presentation?.connection.phase);
   const [expanded, setExpanded] = useState(props.inline === true);
@@ -64,6 +66,8 @@ export function BotFolderPicker(
   useEffect(() => () => pending.current?.abort(), []);
   const choices = expanded ? availableBotWorkspaces(projects, environmentId, scratchRoot) : [];
   const filtered = matchBotWorkspaces(choices, query);
+  const noProject = m(msg("No project"));
+  const showScratch = !!scratchRoot && matchesBotNoProject(query, noProject);
   const add = canAdd && isHostPath(query.trim());
   const searchLabel = canAdd ? m(msg("Search or paste a folder path")) : m(msg("Search projects"));
   const toggle = () => {
@@ -71,16 +75,20 @@ export function BotFolderPicker(
     setQuery("");
     setError(null);
   };
-  const addFolder = async () => {
+  const openFolder = async (kind: "add" | "scratch") => {
     if (
       pending.current ||
-      !add ||
+      !canAdd ||
+      !(kind === "scratch" ? showScratch : add) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
-    const result = resolveBotFolderPath({ environmentId, projects, path: query, scratchRoot });
+    const result =
+      kind === "scratch"
+        ? { kind }
+        : resolveBotFolderPath({ environmentId, projects, path: query, scratchRoot });
     if (result.kind === "existing") return onChoose(result.projectId);
-    if (result.kind !== "add") {
+    if (result.kind === "unavailable") {
       setError(m(msg("Project unavailable")));
       return;
     }
@@ -88,6 +96,22 @@ export function BotFolderPicker(
     pending.current = controller;
     onBusy(true);
     setError(null);
+    if (result.kind === "scratch") {
+      const response = await openScratch(
+        { environmentId, input: {} },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      pending.current = null;
+      onBusy(false);
+      if (response._tag === "Failure" || !isScratchProject(response.value, scratchRoot)) {
+        setError(m(msg("Could not start without a project")));
+        return;
+      }
+      if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+        onChoose(response.value.id);
+      return;
+    }
     const projectId = ProjectId.make(randomUUID());
     const input = {
       ...buildProjectCreateCommand({
@@ -165,7 +189,7 @@ export function BotFolderPicker(
               icon="plus"
               label={m(msg("Add project"))}
               disabled={disabled}
-              onPress={() => void addFolder()}
+              onPress={() => void openFolder("add")}
             />
           ) : null}
           {error ? (
@@ -173,8 +197,20 @@ export function BotFolderPicker(
               {error}
             </Text>
           ) : null}
+          {showScratch ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: disabled || !canAdd }}
+              className="min-h-12 flex-row items-center gap-2 px-3 py-2 active:opacity-60"
+              disabled={disabled || !canAdd}
+              onPress={() => void openFolder("scratch")}
+            >
+              <SymbolView name="text.bubble" size={18} tintColorClassName="text-foreground-muted" />
+              <Text className="text-base font-t3-medium">{noProject}</Text>
+            </Pressable>
+          ) : null}
           {filtered.map(row)}
-          {!filtered.length && !add ? (
+          {!filtered.length && !add && !showScratch ? (
             <Text className="text-sm text-foreground-muted">{m(msg("No projects available"))}</Text>
           ) : null}
         </View>

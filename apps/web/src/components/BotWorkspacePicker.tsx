@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   availableBotWorkspaces,
   matchBotWorkspaces,
+  matchesBotNoProject,
   resolveBotFolderPath,
 } from "@t3tools/client-runtime/bots";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -16,9 +17,10 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon } from "lucide-react";
+import { CheckIcon, FolderIcon, FolderPlusIcon, MessageSquareDashedIcon } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
+import { useScratchProject } from "~/hooks/useScratchProject";
 import { newProjectId } from "~/lib/utils";
 import { useProjects, waitForProject } from "~/state/entities";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -41,36 +43,61 @@ import {
 export function useBotWorkspaces(environmentId: EnvironmentId) {
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const projects = useProjects();
+  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   const enabled = config?.botChats === true;
   return {
+    environmentId,
     enabled,
+    scratchId: projects.find(
+      (project) =>
+        project.environmentId === environmentId &&
+        project.archivedAt == null &&
+        isScratchProject(project, config?.scratchWorkspaceRoot),
+    )?.id,
+    openNoProject:
+      scratchWorkspaceRootFor(environmentId) !== null
+        ? () => openScratchProject(environmentId)
+        : null,
     projects: enabled
       ? availableBotWorkspaces(projects, environmentId, config.scratchWorkspaceRoot)
       : [],
   };
 }
 
+// Project IDs are non-empty. No project works even before the host has a scratch ID.
+const NO_PROJECT = "";
+
 // Keep the picker on the Bot's machine, including when its project has copies elsewhere.
 export function BotWorkspacePicker({
-  environmentId,
-  projects,
+  workspaces,
   selectedId,
   onSelect,
   children,
 }: {
-  environmentId: EnvironmentId;
-  projects: readonly EnvironmentProject[];
+  workspaces: ReturnType<typeof useBotWorkspaces>;
   selectedId?: ProjectId | null | undefined;
   onSelect: (project: EnvironmentProject) => void;
   children: ReactElement;
 }) {
   const gt = useGT();
+  const { environmentId, projects, openNoProject, scratchId } = workspaces;
   const canAdd = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [browse, setBrowse] = useState(false);
+  const pending = useRef<symbol | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Ignore a late host response after leaving this picker.
+  useEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [],
+  );
+  const noProject = gt`No project`;
+  const showScratch = canAdd && openNoProject !== null && matchesBotNoProject(query, noProject);
   const matches = matchBotWorkspaces(projects, query);
   const ids = matches.map((project) => project.id);
+  const items = showScratch ? [NO_PROJECT, ...ids] : ids;
   const select = (project: EnvironmentProject) => {
     setBrowse(false);
     setOpen(false);
@@ -80,19 +107,32 @@ export function BotWorkspacePicker({
     <>
       <Combobox
         modal
-        items={ids}
-        filteredItems={ids}
+        items={items}
+        filteredItems={items}
         filter={null}
         autoHighlight
         value={null}
         onValueChange={(id) => {
+          if (id === NO_PROJECT && showScratch) {
+            setOpen(false);
+            if (selectedId && selectedId === scratchId) return;
+            const request = Symbol();
+            pending.current = request;
+            void openNoProject().then((project) => {
+              if (project && pending.current === request) select(project);
+            });
+            return;
+          }
           const project = matches.find((candidate) => candidate.id === id);
           if (project) select(project);
         }}
         open={open}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen);
-          if (nextOpen) setQuery("");
+          if (nextOpen) {
+            pending.current = null;
+            setQuery("");
+          }
         }}
       >
         <ComboboxTrigger render={children} />
@@ -103,8 +143,19 @@ export function BotWorkspacePicker({
             onChange={(event) => setQuery(event.target.value)}
           />
           <ComboboxList scrollAreaClassName="max-h-60">
+            {showScratch ? (
+              <ComboboxItem value={NO_PROJECT} index={0}>
+                <MessageSquareDashedIcon aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{noProject}</span>
+                {selectedId && selectedId === scratchId ? <CheckIcon aria-hidden /> : null}
+              </ComboboxItem>
+            ) : null}
             {matches.map((project, index) => (
-              <ComboboxItem key={project.id} value={project.id} index={index}>
+              <ComboboxItem
+                key={project.id}
+                value={project.id}
+                index={showScratch ? index + 1 : index}
+              >
                 <FolderIcon aria-hidden />
                 <span className="min-w-0 flex-1">
                   <bdi className="block truncate">{project.title}</bdi>
@@ -115,7 +166,7 @@ export function BotWorkspacePicker({
                 {project.id === selectedId ? <CheckIcon aria-hidden /> : null}
               </ComboboxItem>
             ))}
-            {matches.length === 0 ? (
+            {items.length === 0 ? (
               <p className="p-2 text-xs text-muted-foreground">
                 <T>No projects found.</T>
               </p>

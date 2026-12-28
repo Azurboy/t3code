@@ -173,6 +173,11 @@ export function matchBotWorkspaces(projects: readonly EnvironmentProject[], quer
   );
 }
 
+export function matchesBotNoProject(query: string, label: string) {
+  const parsed = parseBotSearchQuery(query);
+  return !parsed || matchIndexed(indexText(label + "\nNo project"), parsed) !== null;
+}
+
 /** A path is only used to find or register a project on the chosen computer. */
 export function resolveBotFolderPath(input: {
   readonly environmentId: EnvironmentId;

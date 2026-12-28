@@ -25,6 +25,7 @@ import {
   botTemplates,
   matchBotProfiles,
   matchBotWorkspaces,
+  matchesBotNoProject,
   removeBot,
   removeBotGrowthTrait,
   setBotGrowthEnabled,
@@ -173,6 +174,10 @@ describe("Bot workspaces", () => {
     expect(matchBotWorkspaces(choices, "审查")).toEqual(choices);
     expect(matchBotWorkspaces(choices, "科研 resume")).toEqual([lab]);
     expect(matchBotWorkspaces(choices, "/work/other")).toHaveLength(1);
+    expect(matchesBotNoProject("", "无项目")).toBe(true);
+    expect(matchesBotNoProject("无项", "无项目")).toBe(true);
+    expect(matchesBotNoProject("NO PROJ", "无项目")).toBe(true);
+    expect(matchesBotNoProject("/scratch", "无项目")).toBe(false);
   });
 
   it("uses an edit from another client for a new chat without retargeting a one-off or queued message", () => {

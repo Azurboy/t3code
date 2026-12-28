@@ -67,7 +67,12 @@ export function useBotFolders(
   return folders.length ? (
     <>
       {folders.map((folder) => (
-        <BotFolders key={folder.environmentId} {...props} {...folder} />
+        <BotFolders
+          key={folder.environmentId}
+          {...props}
+          {...folder}
+          scratchRoot={configs.get(folder.environmentId)?.scratchWorkspaceRoot}
+        />
       ))}
     </>
   ) : null;
@@ -76,6 +81,7 @@ export function useBotFolders(
 function BotFolders(
   props: FolderProps & {
     readonly environmentId: EnvironmentId;
+    readonly scratchRoot: string | null | undefined;
     readonly canCreate: boolean;
     readonly bots: readonly BotProfile[];
     readonly hostLabel: string | undefined;
@@ -94,6 +100,7 @@ function BotFolders(
   const threads = props.threads.filter((t) => t.environmentId === environmentId && t.bot);
   const projectNames = botProjectLabels(
     props.projects.filter((p) => p.environmentId === environmentId),
+    { root: props.scratchRoot, label: m(msg("No project")) },
   );
   const close = () => setChoosing(null);
   return (

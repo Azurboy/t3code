@@ -15,6 +15,7 @@ import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
   FolderIcon,
+  MessageSquareDashedIcon,
   SquarePenIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -31,6 +32,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useEnvironmentScope } from "~/state/session";
 import { orchestrationEnvironment } from "~/state/orchestration";
+import { serverEnvironment } from "~/state/server";
 import { BotAvatar } from "../BotAvatar";
 import { BotWorkspacePicker, useBotWorkspaces } from "../BotWorkspacePicker";
 import { toastManager } from "../ui/toast";
@@ -75,11 +77,7 @@ function NewBotChat({
   const start = useStartBotChat(environmentId, profile.id);
   if (!workspaces.enabled || !canStart) return null;
   return (
-    <BotWorkspacePicker
-      environmentId={environmentId}
-      projects={workspaces.projects}
-      onSelect={start}
-    >
+    <BotWorkspacePicker workspaces={workspaces} onSelect={start}>
       <Button
         type="button"
         variant="ghost-muted"
@@ -112,6 +110,7 @@ export function BotDraftWorkspace({
   const workspaces = useBotWorkspaces(bot.environmentId);
   const start = useStartBotChat(bot.environmentId, bot.id);
   const current = workspaces.projects.find((entry) => entry.id === project?.id);
+  const noProject = project && project.id === workspaces.scratchId;
   const choose = (next: EnvironmentProject) => {
     const session = useComposerDraftStore.getState().getDraftSession(draftId);
     if (
@@ -120,6 +119,7 @@ export function BotDraftWorkspace({
       session.botChat?.id !== bot.id ||
       session.botChat.kind !== "chat" ||
       session.environmentId !== next.environmentId ||
+      (project && session.projectId !== project.id) ||
       session.projectId === next.id
     )
       return;
@@ -137,9 +137,9 @@ export function BotDraftWorkspace({
         )}
       </h1>
       <BotWorkspacePicker
-        environmentId={bot.environmentId}
-        projects={workspaces.projects}
-        selectedId={current?.id}
+        key={draftId}
+        workspaces={workspaces}
+        selectedId={project?.id}
         onSelect={choose}
       >
         <Button
@@ -149,8 +149,10 @@ export function BotDraftWorkspace({
           className="max-w-full"
           aria-label={gt`Change working folder for this chat`}
         >
-          <FolderIcon aria-hidden />
-          <bdi className="min-w-0 truncate">{current?.title ?? gt`Choose a folder`}</bdi>
+          {noProject ? <MessageSquareDashedIcon aria-hidden /> : <FolderIcon aria-hidden />}
+          <bdi className="min-w-0 truncate">
+            {noProject ? gt`No project` : (current?.title ?? gt`Choose a folder`)}
+          </bdi>
           <ChevronDownIcon aria-hidden />
         </Button>
       </BotWorkspacePicker>
@@ -369,7 +371,17 @@ export function BotItems({
   const navigate = useNavigate();
   const threads = useQuietThreadShells();
   const projects = useProjects();
-  const projectNames = botProjectLabels(projects.filter((p) => p.environmentId === environmentId));
+  const scratchRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
+  const projectNames = botProjectLabels(
+    projects.filter((p) => p.environmentId === environmentId),
+    {
+      root: scratchRoot,
+      label: gt`No project`,
+    },
+  );
   const { items } = botChats(
     threads.filter((row) => row.environmentId === environmentId),
     bot.id,

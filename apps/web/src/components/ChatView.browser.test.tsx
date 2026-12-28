@@ -2315,11 +2315,16 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
   await insertText("Keep this in Home");
   const newChat = page.getByLabelText("Start a chat with Reviewer", { exact: true });
   await page.getByLabelText("Choose a working folder for a new chat").click();
+  const noProject = page.getByRole("option", { name: "No project", exact: true });
+  const workspace = page.getByLabelText("Change working folder for this chat");
+  await noProject.click();
+  await expect.element(workspace).toHaveTextContent("No project");
+  await expect.element(page.getByText("Chat", { exact: true }).first()).toBeVisible();
+  expect(app.router.state.location.pathname).not.toBe(homePath);
+  await expect.element(editor).not.toHaveTextContent("Keep this in Home");
+  await workspace.click();
   await page.getByRole("option", { name: /experiments/ }).click();
   await expect.element(page.getByText("/workspace/experiments", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("Chat", { exact: true }).first()).toBeVisible();
-
-  await expect.element(editor).not.toHaveTextContent("Keep this in Home");
   await home.click();
   await vi.waitFor(() => expect(app.router.state.location.pathname).toBe(homePath));
   await expect.element(editor).toHaveTextContent("Keep this in Home");
@@ -2330,9 +2335,15 @@ it("bot home resumes unsent text and a separate chat launches with its own ident
 
   await userEvent.click(editor);
   await insertText("Review this in isolation");
+  await workspace.click();
+  await noProject.click();
+  await expect.element(workspace).toHaveTextContent("No project");
+  await expect.element(editor).toHaveTextContent("Review this in isolation");
+  await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]?.projectId).toBe(projectId);
+  expect(launch.calls[0]?.projectId).toBe(scratchProjectId);
+  expect(launch.calls[0]?.workspaceStrategy).toMatchObject({ type: "root" });
   expect(launch.calls[0]?.modelSelection).toMatchObject({
     instanceId: CLAUDE,
     model: "claude-opus-4-6",
@@ -2647,8 +2658,16 @@ it("bot edits and new chats stay on their host even with identical projects and 
   await using _viewport = await botViewport();
   const other = EnvironmentId.make("environment-render-other");
   const thread = threadWithHistory("ordinary", 1);
+  const scratch = { id: ProjectId.make("remote-scratch"), title: "remote-scratch" };
+  const openedOn: EnvironmentId[] = [];
+  using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, (_, host) => {
+    openedOn.push(host);
+    return Effect.succeed({ projectId: scratch.id });
+  });
   using _environment = installFakeEnvironment([thread], {
     botChats: true,
+    extraProjects: [scratch],
+    scratchWorkspaceRoot: "/workspace/remote-scratch",
     settings: { botProfiles: [homeReviewer] },
   });
   using _workspace = mockBotWorkspace();
@@ -2684,6 +2703,11 @@ it("bot edits and new chats stay on their host even with identical projects and 
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
   await remote.getByLabelText(/Start a chat with/).click();
+  await page.getByRole("option", { name: "No project", exact: true }).click();
+  const workspace = page.getByLabelText("Change working folder for this chat");
+  await expect.element(workspace).toHaveTextContent("No project");
+  expect(openedOn).toEqual([other]);
+  await workspace.click();
   await page.getByRole("option", { name: /render/ }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText("/workspace/render", { exact: true })).toBeVisible();

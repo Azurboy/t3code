@@ -21,7 +21,6 @@ import { attachSidebarTree } from "~/lib/sidebarTree";
 import { cn } from "~/lib/utils";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { useScratchProject } from "~/hooks/useScratchProject";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { BotAvatar } from "../BotAvatar";
@@ -74,13 +73,12 @@ export function SidebarBots({
   const [editing, setEditing] = useState<"new" | BotProfile | null>(null);
   const composer = useComposerHandleContext();
   const newThread = useNewThreadHandler();
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   // Another host can open its own chats, never attach a one-off Bot to the active composer.
   if (!profiles || (!current && !supportsChats)) return null;
   if (profiles.length === 0 && !canEdit) return null;
   // Keep the first Bot reachable on every connected host without repeating the empty-state row.
   const compactEmpty = profiles.length === 0 && hostLabel !== undefined;
-  const hasScratch = scratchWorkspaceRootFor(environmentId) !== null;
+  const hasScratch = workspaces.openNoProject !== null;
   const canStart = canAsk && (project !== null || hasScratch);
   const botThreads = supportsChats
     ? threads.filter((thread) => thread.environmentId === environmentId && thread.bot)
@@ -117,8 +115,8 @@ export function SidebarBots({
     const openChat = async () => {
       // A Home must never implicitly grant its bot the project that happens to be open.
       let ref: ScopedProjectRef | null = kind === "home" ? null : (destination ?? project);
-      if (!ref && hasScratch) {
-        const scratch = await openScratchProject(environmentId);
+      if (!ref && workspaces.openNoProject) {
+        const scratch = await workspaces.openNoProject();
         if (!scratch) return;
         ref = scopeProjectRef(environmentId, scratch.id);
       }
@@ -271,8 +269,7 @@ export function SidebarBots({
                   action={
                     supportsChats && canAsk ? (
                       <BotWorkspacePicker
-                        environmentId={environmentId}
-                        projects={workspaces.projects}
+                        workspaces={workspaces}
                         onSelect={(selected) => {
                           setExpandedChats((current) => ({ ...current, [bot.id]: true }));
                           start(bot, "chat", scopeProjectRef(environmentId, selected.id));
@@ -343,7 +340,11 @@ export function SidebarBots({
                           <span className="block text-2xs text-sidebar-muted-foreground">
                             <MiddleTruncate
                               className="flex"
-                              value={projectNames.get(chat.projectId) ?? gt`Unavailable project`}
+                              value={
+                                chat.projectId === workspaces.scratchId
+                                  ? gt`No project`
+                                  : (projectNames.get(chat.projectId) ?? gt`Unavailable project`)
+                              }
                             />
                           </span>
                         </span>
