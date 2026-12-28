@@ -81,19 +81,14 @@ export function BotAvatarPicker({
   const upload = async (photo: File) => {
     onBusyChange(true);
     setFailed(false);
-    try {
-      const image = await thumbnail(photo);
-      if (!image) {
-        setFailed(true);
-        return;
-      }
-      onChange({ avatar: value.avatar || DEFAULT_BOT_AVATAR, avatarImage: image });
-      setOpen(false);
-    } catch {
+    const image = await thumbnail(photo).catch(() => null);
+    onBusyChange(false);
+    if (!image) {
       setFailed(true);
-    } finally {
-      onBusyChange(false);
+      return;
     }
+    onChange({ avatar: value.avatar || DEFAULT_BOT_AVATAR, avatarImage: image });
+    setOpen(false);
   };
   return (
     <Popover
